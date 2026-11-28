@@ -368,6 +368,13 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         restorePhoto(photoId)
     }
 
+    fun toggleFavorite(mediaStoreId: Long) {
+        viewModelScope.launch {
+            val isFav = repository.toggleFavorite(mediaStoreId)
+            showToast(if (isFav) "Added to Favorites" else "Removed from Favorites")
+        }
+    }
+
     fun setReminderEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_REMINDER_ENABLED, enabled).apply()
         _uiState.update { it.copy(reminderEnabled = enabled) }
@@ -396,12 +403,17 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openLightbox(photo: PhotoItem, list: List<PhotoItem>) {
-        val safeList = if (list.isEmpty()) listOf(photo) else list
+        val safeList = when {
+            list.any { it.id == photo.id } -> list
+            _uiState.value.allPhotos.any { it.id == photo.id } -> _uiState.value.allPhotos
+            else -> listOf(photo)
+        }
         val index = safeList.indexOfFirst { it.id == photo.id }.coerceAtLeast(0)
         _uiState.update {
             it.copy(
                 lightboxSession = LightboxSession(
                     photos = safeList,
+                    targetMediaStoreId = photo.id,
                     initialIndex = index,
                 )
             )

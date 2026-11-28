@@ -105,6 +105,14 @@ class KeepsakeRepositoryTest {
         assertTrue(repository.suppressedPhotoMeta.first().isEmpty())
     }
 
+    @Test
+    fun favorite_togglesAndPersistsInPhotoMeta() = runTest {
+        assertTrue(repository.toggleFavorite(77L))
+        assertTrue(photoMetaDao.getMeta(77L)?.isFavorite == true)
+        assertFalse(repository.toggleFavorite(77L))
+        assertFalse(photoMetaDao.getMeta(77L)?.isFavorite == true)
+    }
+
     private fun samplePhoto(id: Long) = PhotoItem(
         id = id,
         uriString = "content://media/external/images/media/$id",

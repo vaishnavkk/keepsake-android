@@ -169,7 +169,11 @@ fun GalleryScreen(
                 MemoryEchoCard(
                     photo = memoryPhoto,
                     onRevisitClick = {
-                        val list = if (filteredPhotos.isNotEmpty()) filteredPhotos else uiState.allPhotos
+                        val list = if (filteredPhotos.any { it.id == memoryPhoto.id }) {
+                            filteredPhotos
+                        } else {
+                            uiState.allPhotos
+                        }
                         onPhotoClick(memoryPhoto, list)
                     },
                 )

@@ -168,6 +168,18 @@ class KeepsakeRepository(
         }
     }
 
+    suspend fun toggleFavorite(mediaStoreId: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId)
+        val nextFav = !(current?.isFavorite ?: false)
+        val nextMeta = (current ?: PhotoMetaEntity(mediaStoreId = mediaStoreId)).copy(
+            isFavorite = nextFav,
+            updatedAt = now,
+        )
+        photoMetaDao.upsertMeta(nextMeta)
+        return nextFav
+    }
+
     companion object {
         val PRESET_TAGS = listOf("Happy", "Friends", "Landscape", "Solo", "Abstract")
 

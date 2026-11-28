@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -292,27 +293,30 @@ private fun KeepsakeRoot(
         ) {
             val session = uiState.lightboxSession
             if (session != null) {
-                LightboxScreen(
-                    session = session,
-                    selectedFilterByPhotoId = uiState.selectedFilterByPhotoId,
-                    exifCache = uiState.exifCache,
-                    customAlbums = uiState.customAlbums,
-                    allCustomTagsInRoom = uiState.allCustomTagsInRoom,
-                    tagsForPhoto = uiState::tagsForPhoto,
-                    isPhotoSuppressed = uiState::isSuppressed,
-                    onEnsureExif = viewModel::ensureExifLoaded,
-                    onSelectPreset = viewModel::selectFilterPreset,
-                    onToggleTag = viewModel::toggleUserTag,
-                    onAddCustomTag = viewModel::addUserTag,
-                    onRemoveTag = viewModel::removeUserTag,
-                    onTogglePhotoInAlbum = viewModel::togglePhotoInAlbum,
-                    onCreateAlbumFromSheet = { photoId ->
-                        viewModel.openCreateAlbumDialog(show = true, attachPhotoId = photoId)
-                    },
-                    onSuppressPhoto = viewModel::suppressPhoto,
-                    onRestorePhoto = viewModel::restorePhoto,
-                    onClose = viewModel::closeLightbox,
-                )
+                key(session.sessionNonce) {
+                    LightboxScreen(
+                        session = session,
+                        selectedFilterByPhotoId = uiState.selectedFilterByPhotoId,
+                        exifCache = uiState.exifCache,
+                        customAlbums = uiState.customAlbums,
+                        allCustomTagsInRoom = uiState.allCustomTagsInRoom,
+                        tagsForPhoto = uiState::tagsForPhoto,
+                        isPhotoSuppressed = uiState::isSuppressed,
+                        isPhotoFavorite = uiState::isFavorite,
+                        onEnsureExif = viewModel::ensureExifLoaded,
+                        onSelectPreset = viewModel::selectFilterPreset,
+                        onToggleTag = viewModel::toggleUserTag,
+                        onAddCustomTag = viewModel::addUserTag,
+                        onTogglePhotoInAlbum = viewModel::togglePhotoInAlbum,
+                        onCreateAlbumFromSheet = { photoId ->
+                            viewModel.openCreateAlbumDialog(show = true, attachPhotoId = photoId)
+                        },
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onSuppressPhoto = viewModel::suppressPhoto,
+                        onRestorePhoto = viewModel::restorePhoto,
+                        onClose = viewModel::closeLightbox,
+                    )
+                }
             }
         }
 

@@ -2,8 +2,10 @@ package com.keepsake.gallery.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,9 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -36,16 +34,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -65,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -98,13 +98,14 @@ fun LightboxScreen(
     allCustomTagsInRoom: List<String>,
     tagsForPhoto: (Long) -> List<String>,
     isPhotoSuppressed: (Long) -> Boolean,
+    isPhotoFavorite: (Long) -> Boolean,
     onEnsureExif: (PhotoItem) -> Unit,
     onSelectPreset: (Long, FilterPreset) -> Unit,
     onToggleTag: (Long, String) -> Unit,
     onAddCustomTag: (Long, String) -> Unit,
-    onRemoveTag: (Long, String) -> Unit,
     onTogglePhotoInAlbum: (albumId: Long, albumName: String, photoId: Long) -> Unit,
     onCreateAlbumFromSheet: (photoId: Long) -> Unit,
+    onToggleFavorite: (Long) -> Unit,
     onSuppressPhoto: (Long) -> Unit,
     onRestorePhoto: (Long) -> Unit,
     onClose: () -> Unit,
@@ -112,21 +113,37 @@ fun LightboxScreen(
 ) {
     BackHandler(onBack = onClose)
 
+    val targetPage = remember(session.sessionNonce, session.targetMediaStoreId, session.photos) {
+        val byId = session.photos.indexOfFirst { it.id == session.targetMediaStoreId }
+        if (byId >= 0) byId else session.initialIndex.coerceIn(0, (session.photos.size - 1).coerceAtLeast(0))
+    }
+
     val pagerState = rememberPagerState(
-        initialPage = session.initialIndex.coerceIn(0, (session.photos.size - 1).coerceAtLeast(0)),
+        initialPage = targetPage,
         pageCount = { session.photos.size },
     )
+
+    // Always start in clean full-screen viewing mode (filters hidden) when Lightbox opens
+    var showFiltersPanel by remember(session.sessionNonce) { mutableStateOf(false) }
+    var isHoldingCompare by remember(session.sessionNonce) { mutableStateOf(false) }
+    var showExifSheet by remember { mutableStateOf(false) }
+    var showTagsSheet by remember { mutableStateOf(false) }
+    var showAlbumSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(session.sessionNonce, targetPage) {
+        showFiltersPanel = false
+        isHoldingCompare = false
+        if (pagerState.currentPage != targetPage && targetPage in session.photos.indices) {
+            pagerState.scrollToPage(targetPage)
+        }
+    }
 
     val currentPhoto = session.photos.getOrNull(pagerState.currentPage) ?: session.photos.first()
     val activePreset = selectedFilterByPhotoId[currentPhoto.id] ?: FilterPreset.ORIGINAL
     val currentExif = exifCache[currentPhoto.id]
     val photoTags = tagsForPhoto(currentPhoto.id)
     val suppressed = isPhotoSuppressed(currentPhoto.id)
-
-    var isHoldingCompare by remember { mutableStateOf(false) }
-    var showExifSheet by remember { mutableStateOf(false) }
-    var showTagsSheet by remember { mutableStateOf(false) }
-    var showAlbumSheet by remember { mutableStateOf(false) }
+    val favorite = isPhotoFavorite(currentPhoto.id)
 
     LaunchedEffect(currentPhoto.id) {
         onEnsureExif(currentPhoto)
@@ -139,29 +156,20 @@ fun LightboxScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Lightbox Top Bar
+        // Minimal Top Bar: Back, Date/Record, Favorite, Tags, Info, Not a Good Vibe
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Close Lightbox",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            LightboxIconBtn(
+                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Close Lightbox",
+                highlighted = false,
+                onClick = onClose,
+            )
 
             Column(
                 modifier = Modifier
@@ -170,7 +178,7 @@ fun LightboxScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "ARCHIVAL RECORD · ${pagerState.currentPage + 1}/${session.photos.size}",
+                    text = "${pagerState.currentPage + 1} / ${session.photos.size}",
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 10.sp,
@@ -182,7 +190,7 @@ fun LightboxScreen(
                         ?: MediaStoreRepository.formatTimestamp(currentPhoto.dateTakenMillis),
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -194,32 +202,41 @@ fun LightboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 LightboxIconBtn(
+                    icon = if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = "Favorite",
+                    highlighted = favorite,
+                    onClick = { onToggleFavorite(currentPhoto.id) },
+                )
+                LightboxIconBtn(
                     icon = Icons.Outlined.Sell,
-                    contentDescription = "Edit Tags",
+                    contentDescription = "Tags",
                     highlighted = photoTags.isNotEmpty(),
                     onClick = { showTagsSheet = true },
                 )
                 LightboxIconBtn(
-                    icon = Icons.Outlined.BookmarkAdd,
-                    contentDescription = "Add to Album",
-                    highlighted = customAlbums.any { it.photoIds.contains(currentPhoto.id) },
-                    onClick = { showAlbumSheet = true },
-                )
-                LightboxIconBtn(
                     icon = Icons.Outlined.Info,
-                    contentDescription = "Photo EXIF Info",
+                    contentDescription = "Photo Info",
                     highlighted = false,
                     onClick = { showExifSheet = true },
+                )
+                LightboxIconBtn(
+                    icon = Icons.Outlined.VisibilityOff,
+                    contentDescription = "Not a good vibe",
+                    highlighted = suppressed,
+                    onClick = {
+                        if (suppressed) onRestorePhoto(currentPhoto.id)
+                        else onSuppressPhoto(currentPhoto.id)
+                    },
                 )
             }
         }
 
-        // Swipeable Main Photo Stage
+        // Clean Full-Screen Swipeable Photo Stage
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             HorizontalPager(
@@ -284,228 +301,121 @@ fun LightboxScreen(
                     )
                 }
             }
+        }
 
-            if (!isHoldingCompare) {
-                val exifText = currentExif?.let { "${it.camera} · ${it.exposureSummary}" }
-                    ?: currentPhoto.displayName
+        // Expandable Edit / Filters Panel (hidden by default; shown ONLY when user taps Edit / Filters)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showFiltersPanel,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                        .clip(CircleShape)
-                        .background(ExhibitionBlack.copy(alpha = 0.8f))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                        .clickable { showExifSheet = true }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CameraAlt,
-                        contentDescription = null,
-                        tint = ExhibitionGold,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = ExhibitionGold,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "COLOR PRESETS",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.1.em,
+                            color = Color.White.copy(alpha = 0.58f),
+                        )
+                    }
                     Text(
-                        text = exifText,
+                        text = activePreset.fullName.uppercase(),
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp,
-                        letterSpacing = 0.06.em,
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // Compact Per-Image Tag Row
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(photoTags, key = { it }) { tag ->
-                Row(
-                    modifier = Modifier
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                        .padding(start = 10.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = tag,
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.94f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .clickable { onRemoveTag(currentPhoto.id, tag) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Remove $tag",
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(11.dp),
-                        )
-                    }
-                }
-            }
-
-            item(key = "add_tag_pill") {
-                Row(
-                    modifier = Modifier
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(ExhibitionGold.copy(alpha = 0.16f))
-                        .border(1.dp, ExhibitionGold.copy(alpha = 0.45f), CircleShape)
-                        .clickable { showTagsSheet = true }
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = null,
-                        tint = ExhibitionGold,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = if (photoTags.isEmpty()) "Add Tags" else "Tags",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        letterSpacing = 0.08.em,
                         color = ExhibitionGold,
                     )
                 }
-            }
-        }
 
-        // Bottom Filter Presets, Hold to Compare & Vibe Suppression Controls
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = ExhibitionGold,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = "COLOR PRESETS",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.1.em,
-                        color = Color.White.copy(alpha = 0.58f),
-                    )
-                }
-                Text(
-                    text = activePreset.fullName.uppercase(),
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.08.em,
-                    color = ExhibitionGold,
-                )
-            }
+                    FilterPreset.entries.forEach { preset ->
+                        val selected = activePreset == preset
+                        val presetFilter = remember(preset) {
+                            preset.toColorMatrix()?.let { ColorFilter.colorMatrix(it) }
+                        }
+                        val context = LocalContext.current
+                        val thumbReq = remember(currentPhoto.id) {
+                            ImageRequest.Builder(context)
+                                .data(currentPhoto.uri)
+                                .size(180)
+                                .build()
+                        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilterPreset.entries.forEach { preset ->
-                    val selected = activePreset == preset
-                    val presetFilter = remember(preset) {
-                        preset.toColorMatrix()?.let { ColorFilter.colorMatrix(it) }
-                    }
-                    val context = LocalContext.current
-                    val thumbReq = remember(currentPhoto.id) {
-                        ImageRequest.Builder(context)
-                            .data(currentPhoto.uri)
-                            .size(180)
-                            .build()
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onSelectPreset(currentPhoto.id, preset) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = if (selected) 0.2f else 0.08f))
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(2.dp, Color(0xFFFAF9F6), RoundedCornerShape(10.dp))
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(3.dp),
+                                .weight(1f)
+                                .clickable { onSelectPreset(currentPhoto.id, preset) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            AsyncImage(
-                                model = thumbReq,
-                                contentDescription = preset.label,
-                                contentScale = ContentScale.Crop,
-                                colorFilter = presetFilter,
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .alpha(if (selected) 1f else 0.82f),
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = if (selected) 0.2f else 0.08f))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.dp, Color(0xFFFAF9F6), RoundedCornerShape(10.dp))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(3.dp),
+                            ) {
+                                AsyncImage(
+                                    model = thumbReq,
+                                    contentDescription = preset.label,
+                                    contentScale = ContentScale.Crop,
+                                    colorFilter = presetFilter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .alpha(if (selected) 1f else 0.82f),
+                                )
+                            }
+                            Text(
+                                text = preset.label,
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 10.sp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.58f),
+                                maxLines = 1,
                             )
                         }
-                        Text(
-                            text = preset.label,
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            fontSize = 10.sp,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.58f),
-                            maxLines = 1,
-                        )
                     }
                 }
-            }
 
-            // Action Controls Row: Hold to Compare + "Not a good vibe"
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                // Hold to Compare button inside Edit / Filters panel
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .fillMaxWidth()
+                        .height(44.dp)
                         .clip(CircleShape)
                         .background(
                             if (isHoldingCompare) Color.White.copy(alpha = 0.26f)
@@ -544,45 +454,32 @@ fun LightboxScreen(
                         )
                     }
                 }
-
-                // Subtle "Not a good vibe" suppression button
-                Row(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (suppressed) ExhibitionGold.copy(alpha = 0.22f)
-                            else Color.White.copy(alpha = 0.08f)
-                        )
-                        .border(
-                            1.dp,
-                            if (suppressed) ExhibitionGold.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.12f),
-                            CircleShape,
-                        )
-                        .clickable {
-                            if (suppressed) onRestorePhoto(currentPhoto.id)
-                            else onSuppressPhoto(currentPhoto.id)
-                        }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VisibilityOff,
-                        contentDescription = "Not a good vibe",
-                        tint = if (suppressed) ExhibitionGold else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = if (suppressed) "Vibe Hidden" else "Not a good vibe",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = if (suppressed) ExhibitionGold else Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                }
             }
+        }
+
+        // Compact Bottom Action Bar: Add to Album + Edit / Filters
+        val inAnyAlbum = customAlbums.any { it.photoIds.contains(currentPhoto.id) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomActionPill(
+                icon = Icons.Outlined.BookmarkAdd,
+                label = "Add to Album",
+                active = inAnyAlbum,
+                onClick = { showAlbumSheet = true },
+                modifier = Modifier.weight(1f),
+            )
+            BottomActionPill(
+                icon = Icons.Outlined.Tune,
+                label = if (showFiltersPanel) "Hide Filters" else "Edit / Filters",
+                active = showFiltersPanel || activePreset != FilterPreset.ORIGINAL,
+                onClick = { showFiltersPanel = !showFiltersPanel },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -787,14 +684,8 @@ fun LightboxScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null,
-                                tint = ExhibitionBlack,
-                                modifier = Modifier.size(15.dp),
-                            )
                             Text(
-                                text = "Create Album",
+                                text = "+ Create Album",
                                 fontFamily = PlusJakartaSans,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
@@ -1008,15 +899,58 @@ fun LightboxScreen(
 }
 
 @Composable
+private fun BottomActionPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(
+                if (active) ExhibitionGold.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.1f)
+            )
+            .border(
+                1.dp,
+                if (active) ExhibitionGold.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.14f),
+                CircleShape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) ExhibitionGold else Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.size(17.dp),
+        )
+        Text(
+            text = "  $label",
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = if (active) ExhibitionGold else Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun LightboxIconBtn(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     highlighted: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(34.dp)
             .clip(CircleShape)
             .background(
                 if (highlighted) ExhibitionGold.copy(alpha = 0.22f)
@@ -1029,7 +963,7 @@ private fun LightboxIconBtn(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (highlighted) ExhibitionGold else Color.White,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(17.dp),
         )
     }
 }

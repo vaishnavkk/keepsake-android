@@ -43,7 +43,9 @@ data class AlbumDetailTarget(
 @Immutable
 data class LightboxSession(
     val photos: List<PhotoItem>,
+    val targetMediaStoreId: Long,
     val initialIndex: Int,
+    val sessionNonce: Long = System.nanoTime(),
 )
 
 @Immutable
@@ -137,6 +139,9 @@ data class KeepsakeUiState(
 
     fun isSuppressed(photoId: Long): Boolean =
         photoMetaById[photoId]?.isSuppressed == true
+
+    fun isFavorite(photoId: Long): Boolean =
+        photoMetaById[photoId]?.isFavorite == true
 
     fun photosForVibe(vibe: VibeCategory): List<PhotoItem> =
         allPhotos.filter { photo ->
