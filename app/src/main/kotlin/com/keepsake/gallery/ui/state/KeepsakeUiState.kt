@@ -2,7 +2,11 @@ package com.keepsake.gallery.ui.state
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import com.keepsake.gallery.data.KeepsakeRepository
+import com.keepsake.gallery.data.MediaStoreRepository
+import com.keepsake.gallery.data.local.PhotoMetaEntity
 import com.keepsake.gallery.data.model.AlbumCollection
+import com.keepsake.gallery.data.model.CustomAlbumSummary
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoExif
 import com.keepsake.gallery.data.model.PhotoItem
@@ -15,25 +19,25 @@ enum class KeepsakeTab(val headerTitle: String) {
     ALBUM_DETAIL("ALBUM"),
 }
 
-enum class GalleryFilterTag(val label: String) {
-    ALL("All"),
-    THIS_WEEK("This Week"),
-    LANDSCAPE("Landscape"),
-    PORTRAIT("Portrait"),
-    DOWNLOADS("Downloads"),
-    SCREENSHOTS("Screenshots"),
-}
-
 enum class ReminderFrequency(val label: String, val scheduleSummary: String) {
     DAILY("Daily", "Every day at 9:00 AM"),
     WEEKEND("Weekend", "Sat & Sun at 10:00 AM"),
 }
 
+enum class AlbumDetailKind {
+    VIBE,
+    DEVICE,
+    CUSTOM,
+}
+
 @Immutable
 data class AlbumDetailTarget(
+    val kind: AlbumDetailKind,
     val title: String,
     val subtitle: String,
-    val photos: List<PhotoItem>,
+    val vibeCategory: VibeCategory? = null,
+    val folderKey: String? = null,
+    val customAlbumId: Long? = null,
 )
 
 @Immutable
@@ -50,7 +54,7 @@ data class KeepsakeUiState(
     val gridColumns: Int = 3,
     val quickDensityOpen: Boolean = false,
     val showTagFilterBar: Boolean = true,
-    val activeFilterTag: GalleryFilterTag = GalleryFilterTag.ALL,
+    val activeFilterTag: String = FILTER_ALL,
     val albumSearchQuery: String = "",
     val reminderEnabled: Boolean = true,
     val reminderFrequency: ReminderFrequency = ReminderFrequency.DAILY,
@@ -58,59 +62,111 @@ data class KeepsakeUiState(
     val hasMediaPermission: Boolean = false,
     val isLoadingPhotos: Boolean = false,
     val allPhotos: List<PhotoItem> = emptyList(),
+    val photoMetaById: Map<Long, PhotoMetaEntity> = emptyMap(),
+    val customAlbums: List<CustomAlbumSummary> = emptyList(),
     val deviceFolders: List<AlbumCollection> = emptyList(),
-    val placeholderAlbums: List<AlbumCollection> = emptyList(),
     val albumDetailTarget: AlbumDetailTarget? = null,
     val showCreateAlbumDialog: Boolean = false,
+    val createAlbumForPhotoId: Long? = null,
     val lightboxSession: LightboxSession? = null,
     val selectedFilterByPhotoId: Map<Long, FilterPreset> = emptyMap(),
     val exifCache: Map<Long, PhotoExif> = emptyMap(),
     val toastMessage: String? = null,
+    val undoSuppressPhotoId: Long? = null,
 ) {
+    val suppressedCount: Int
+        get() = photoMetaById.values.count { it.isSuppressed }
+
+    val suppressedPhotos: List<PhotoItem>
+        get() = allPhotos.filter { photoMetaById[it.id]?.isSuppressed == true }
+
+    val availableGalleryTags: List<String>
+        get() {
+            val seen = LinkedHashMap<String, String>()
+            seen["all"] = FILTER_ALL
+            KeepsakeRepository.PRESET_TAGS.forEach { seen[it.lowercase()] = it }
+            photoMetaById.values.forEach { meta ->
+                KeepsakeRepository.effectiveTags(meta).forEach { tag ->
+                    val key = tag.lowercase()
+                    if (!seen.containsKey(key)) seen[key] = tag
+                }
+            }
+            return seen.values.toList()
+        }
+
+    val allCustomTagsInRoom: List<String>
+        get() {
+            val presetSet = KeepsakeRepository.PRESET_TAGS.map { it.lowercase() }.toSet()
+            val seen = LinkedHashMap<String, String>()
+            photoMetaById.values.forEach { meta ->
+                KeepsakeRepository.effectiveTags(meta).forEach { tag ->
+                    val key = tag.lowercase()
+                    if (!presetSet.contains(key) && !seen.containsKey(key)) {
+                        seen[key] = tag
+                    }
+                }
+            }
+            return seen.values.toList()
+        }
+
     val filteredGalleryPhotos: List<PhotoItem>
-        get() = when (activeFilterTag) {
-            GalleryFilterTag.ALL -> allPhotos
-            GalleryFilterTag.THIS_WEEK -> {
-                val oneWeekAgoSec = (System.currentTimeMillis() / 1000L) - (7L * 24L * 3600L)
-                allPhotos.filter { it.dateAddedSeconds >= oneWeekAgoSec }
+        get() {
+            if (activeFilterTag.equals(FILTER_ALL, ignoreCase = true)) return allPhotos
+            if (activeFilterTag.equals(VibeCategory.HAPPY.displayName, ignoreCase = true)) {
+                return photosForVibe(VibeCategory.HAPPY)
             }
-            GalleryFilterTag.LANDSCAPE -> allPhotos.filter { it.isLandscape }
-            GalleryFilterTag.PORTRAIT -> allPhotos.filter { it.isPortrait }
-            GalleryFilterTag.DOWNLOADS -> allPhotos.filter {
-                it.bucketName.contains("download", ignoreCase = true) ||
-                    it.relativePath.contains("download", ignoreCase = true)
-            }
-            GalleryFilterTag.SCREENSHOTS -> allPhotos.filter {
-                it.bucketName.contains("screenshot", ignoreCase = true) ||
-                    it.relativePath.contains("screenshot", ignoreCase = true)
+            return allPhotos.filter { photo ->
+                KeepsakeRepository.effectiveTags(photoMetaById[photo.id])
+                    .any { it.equals(activeFilterTag, ignoreCase = true) }
             }
         }
 
-    fun countForFilter(tag: GalleryFilterTag): Int {
-        return when (tag) {
-            GalleryFilterTag.ALL -> allPhotos.size
-            GalleryFilterTag.THIS_WEEK -> {
-                val oneWeekAgoSec = (System.currentTimeMillis() / 1000L) - (7L * 24L * 3600L)
-                allPhotos.count { it.dateAddedSeconds >= oneWeekAgoSec }
+    fun countForFilter(tag: String): Int {
+        if (tag.equals(FILTER_ALL, ignoreCase = true)) return allPhotos.size
+        if (tag.equals(VibeCategory.HAPPY.displayName, ignoreCase = true)) {
+            return photosForVibe(VibeCategory.HAPPY).size
+        }
+        return allPhotos.count { photo ->
+            KeepsakeRepository.effectiveTags(photoMetaById[photo.id])
+                .any { it.equals(tag, ignoreCase = true) }
+        }
+    }
+
+    fun tagsForPhoto(photoId: Long): List<String> =
+        KeepsakeRepository.parseTags(photoMetaById[photoId]?.userTags)
+
+    fun isSuppressed(photoId: Long): Boolean =
+        photoMetaById[photoId]?.isSuppressed == true
+
+    fun photosForVibe(vibe: VibeCategory): List<PhotoItem> =
+        allPhotos.filter { photo ->
+            KeepsakeRepository.matchesVibeCollection(vibe, photoMetaById[photo.id])
+        }
+
+    fun coverUriForVibe(vibe: VibeCategory): Uri? = photosForVibe(vibe).firstOrNull()?.uri
+
+    fun photosForAlbumDetail(target: AlbumDetailTarget): List<PhotoItem> {
+        return when (target.kind) {
+            AlbumDetailKind.VIBE -> {
+                val vibe = target.vibeCategory ?: return emptyList()
+                photosForVibe(vibe)
             }
-            GalleryFilterTag.LANDSCAPE -> allPhotos.count { it.isLandscape }
-            GalleryFilterTag.PORTRAIT -> allPhotos.count { it.isPortrait }
-            GalleryFilterTag.DOWNLOADS -> allPhotos.count {
-                it.bucketName.contains("download", ignoreCase = true) ||
-                    it.relativePath.contains("download", ignoreCase = true)
+            AlbumDetailKind.DEVICE -> {
+                val folder = target.folderKey ?: return emptyList()
+                allPhotos.filter { MediaStoreRepository.normalizeDeviceBucket(it) == folder }
             }
-            GalleryFilterTag.SCREENSHOTS -> allPhotos.count {
-                it.bucketName.contains("screenshot", ignoreCase = true) ||
-                    it.relativePath.contains("screenshot", ignoreCase = true)
+            AlbumDetailKind.CUSTOM -> {
+                val album = customAlbums.firstOrNull { it.id == target.customAlbumId } ?: return emptyList()
+                val byId = allPhotos.associateBy { it.id }
+                album.photoIds.mapNotNull { byId[it] }
             }
         }
     }
 
-    fun photosForVibe(vibe: VibeCategory): List<PhotoItem> =
-        allPhotos.filter { it.vibeCategory == vibe }
-
     val memoryEchoPhoto: PhotoItem?
-        get() = allPhotos.lastOrNull()?.takeIf { allPhotos.size > 4 } ?: allPhotos.firstOrNull()
+        get() = KeepsakeRepository.selectMemoryEchoPhoto(allPhotos, photoMetaById)
 
-    fun coverUriForVibe(vibe: VibeCategory): Uri? = photosForVibe(vibe).firstOrNull()?.uri
+    companion object {
+        const val FILTER_ALL = "All"
+    }
 }

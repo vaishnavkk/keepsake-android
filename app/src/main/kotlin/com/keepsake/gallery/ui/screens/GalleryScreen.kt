@@ -61,7 +61,6 @@ import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.ui.components.EmptyGalleryState
 import com.keepsake.gallery.ui.components.GalleryPermissionCard
 import com.keepsake.gallery.ui.components.PhotoThumbnailTile
-import com.keepsake.gallery.ui.state.GalleryFilterTag
 import com.keepsake.gallery.ui.state.KeepsakeUiState
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 import com.keepsake.gallery.ui.theme.PlusJakartaSans
@@ -74,16 +73,18 @@ fun GalleryScreen(
     bottomContentPadding: androidx.compose.ui.unit.Dp,
     onGrantPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
-    onSelectFilterTag: (GalleryFilterTag) -> Unit,
+    onSelectFilterTag: (String) -> Unit,
     onSetGridColumns: (Int) -> Unit,
     onPhotoClick: (PhotoItem, List<PhotoItem>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
-    val filteredPhotos = remember(uiState.allPhotos, uiState.activeFilterTag) {
+    val filteredPhotos = remember(uiState.allPhotos, uiState.photoMetaById, uiState.activeFilterTag) {
         uiState.filteredGalleryPhotos
     }
-    val memoryPhoto = uiState.memoryEchoPhoto
+    val memoryPhoto = remember(uiState.allPhotos, uiState.photoMetaById) {
+        uiState.memoryEchoPhoto
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -188,10 +189,10 @@ fun GalleryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = if (uiState.activeFilterTag == GalleryFilterTag.ALL) {
+                        text = if (uiState.activeFilterTag.equals(KeepsakeUiState.FILTER_ALL, ignoreCase = true)) {
                             "Library"
                         } else {
-                            uiState.activeFilterTag.label
+                            uiState.activeFilterTag
                         },
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
@@ -228,8 +229,8 @@ fun GalleryScreen(
         if (filteredPhotos.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "empty_filter") {
                 EmptyGalleryState(
-                    title = "No photos in \"${uiState.activeFilterTag.label}\"",
-                    subtitle = "Try switching back to All to browse your full archive.",
+                    title = "No photos tagged \"${uiState.activeFilterTag}\"",
+                    subtitle = "Open any photo in the lightbox to add this tag, or switch back to All.",
                 )
             }
         } else {
@@ -392,9 +393,10 @@ private fun StepperCircleButton(
 @Composable
 private fun TagFilterBar(
     uiState: KeepsakeUiState,
-    onSelectTag: (GalleryFilterTag) -> Unit,
+    onSelectTag: (String) -> Unit,
 ) {
     val colors = KeepsakeThemeTokens.colors
+    val tags = remember(uiState.photoMetaById) { uiState.availableGalleryTags }
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -402,8 +404,8 @@ private fun TagFilterBar(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(GalleryFilterTag.entries) { tag ->
-            val selected = uiState.activeFilterTag == tag
+        items(tags, key = { it }) { tag ->
+            val selected = uiState.activeFilterTag.equals(tag, ignoreCase = true)
             val count = uiState.countForFilter(tag)
             Row(
                 modifier = Modifier
@@ -423,7 +425,7 @@ private fun TagFilterBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = tag.label,
+                    text = tag,
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,

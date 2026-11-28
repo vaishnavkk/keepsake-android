@@ -5,12 +5,25 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.keepsake.gallery.data.KeepsakeRepository
+import com.keepsake.gallery.data.MediaStoreRepository
+import com.keepsake.gallery.data.local.KeepsakeDatabase
 
 /**
- * Configures a shared Coil ImageLoader with tuned memory and disk caching
- * for smooth 60fps thumbnail scrolling across dense photo grids.
+ * Configures a shared Coil ImageLoader and lazy Room-backed KeepsakeRepository.
  */
 class KeepsakeApplication : Application(), ImageLoaderFactory {
+
+    val database: KeepsakeDatabase by lazy { KeepsakeDatabase.getInstance(this) }
+
+    val repository: KeepsakeRepository by lazy {
+        KeepsakeRepository(
+            mediaStoreRepository = MediaStoreRepository(applicationContext),
+            photoMetaDao = database.photoMetaDao(),
+            customAlbumDao = database.customAlbumDao(),
+        )
+    }
+
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .memoryCache {

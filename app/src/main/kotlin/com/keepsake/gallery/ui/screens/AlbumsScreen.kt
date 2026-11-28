@@ -27,9 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterHdr
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Grain
@@ -65,12 +68,14 @@ import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.keepsake.gallery.data.model.AlbumCollection
+import com.keepsake.gallery.data.model.CustomAlbumSummary
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.data.model.VibeCategory
 import com.keepsake.gallery.ui.components.EmptyGalleryState
 import com.keepsake.gallery.ui.components.GalleryPermissionCard
 import com.keepsake.gallery.ui.components.PhotoThumbnailTile
+import com.keepsake.gallery.ui.state.AlbumDetailKind
 import com.keepsake.gallery.ui.state.AlbumDetailTarget
 import com.keepsake.gallery.ui.state.KeepsakeUiState
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
@@ -85,7 +90,8 @@ fun AlbumsScreen(
     onSearchChange: (String) -> Unit,
     onNewAlbumClick: () -> Unit,
     onVibeClick: (VibeCategory) -> Unit,
-    onAlbumClick: (AlbumCollection) -> Unit,
+    onCustomAlbumClick: (CustomAlbumSummary) -> Unit,
+    onDeviceFolderClick: (AlbumCollection) -> Unit,
     onGrantPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -93,14 +99,29 @@ fun AlbumsScreen(
     val colors = KeepsakeThemeTokens.colors
     val query = uiState.albumSearchQuery.trim().lowercase(Locale.US)
 
+    val showGoodVibes = query.isBlank() ||
+        "good vibes".contains(query) ||
+        "happy".contains(query)
+
     val vibeCards = remember(query) {
-        VibeCategory.entries.filter {
+        listOf(
+            VibeCategory.FRIENDS,
+            VibeCategory.LANDSCAPE,
+            VibeCategory.SOLO,
+            VibeCategory.ABSTRACT,
+        ).filter {
             query.isBlank() || it.displayName.lowercase(Locale.US).contains(query)
         }
     }
 
-    val combinedFolders = remember(uiState.placeholderAlbums, uiState.deviceFolders, query) {
-        (uiState.placeholderAlbums + uiState.deviceFolders).filter {
+    val filteredCustomAlbums = remember(uiState.customAlbums, query) {
+        uiState.customAlbums.filter {
+            query.isBlank() || it.name.lowercase(Locale.US).contains(query)
+        }
+    }
+
+    val filteredDeviceFolders = remember(uiState.deviceFolders, query) {
+        uiState.deviceFolders.filter {
             query.isBlank() ||
                 it.name.lowercase(Locale.US).contains(query) ||
                 it.tag.lowercase(Locale.US).contains(query)
@@ -221,8 +242,9 @@ fun AlbumsScreen(
             }
         }
 
-        if (vibeCards.isNotEmpty()) {
+        if (showGoodVibes || vibeCards.isNotEmpty()) {
             item(key = "vibe_header") {
+                val totalVibes = (if (showGoodVibes) 1 else 0) + vibeCards.size
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -247,13 +269,24 @@ fun AlbumsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = vibeCards.size.toString(),
+                            text = totalVibes.toString(),
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 10.sp,
                             color = colors.onSurfaceVariant,
                         )
                     }
+                }
+            }
+
+            if (showGoodVibes) {
+                item(key = "good_vibes_featured") {
+                    val happyPhotos = uiState.photosForVibe(VibeCategory.HAPPY)
+                    GoodVibesFeaturedCard(
+                        count = happyPhotos.size,
+                        coverUri = happyPhotos.firstOrNull()?.uri,
+                        onClick = { onVibeClick(VibeCategory.HAPPY) },
+                    )
                 }
             }
 
@@ -283,7 +316,8 @@ fun AlbumsScreen(
             }
         }
 
-        item(key = "device_header") {
+        // Custom Albums (Room Persistence)
+        item(key = "custom_albums_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -292,7 +326,7 @@ fun AlbumsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "DEVICE & CUSTOM",
+                    text = "CUSTOM ALBUMS",
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 10.sp,
@@ -300,7 +334,7 @@ fun AlbumsScreen(
                     color = colors.onSurfaceVariant,
                 )
                 Text(
-                    text = "${combinedFolders.size} ${if (combinedFolders.size == 1) "album" else "albums"}",
+                    text = "${filteredCustomAlbums.size} ${if (filteredCustomAlbums.size == 1) "album" else "albums"}",
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
@@ -309,33 +343,72 @@ fun AlbumsScreen(
             }
         }
 
-        if (combinedFolders.isEmpty()) {
-            item(key = "device_empty") {
+        if (filteredCustomAlbums.isEmpty()) {
+            item(key = "custom_albums_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceLow)
                         .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
-                        .padding(24.dp),
+                        .clickable(onClick = onNewAlbumClick)
+                        .padding(18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No albums match \"${uiState.albumSearchQuery}\"",
+                        text = if (query.isBlank()) {
+                            "No custom albums yet — tap + New Album to create one"
+                        } else {
+                            "No custom albums match \"${uiState.albumSearchQuery}\""
+                        },
                         fontFamily = PlusJakartaSans,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = colors.onSurfaceVariant,
                     )
                 }
             }
         } else {
-            items(combinedFolders, key = { it.id }) { album ->
-                DeviceAlbumRow(
-                    album = album,
-                    onClick = { onAlbumClick(album) },
+            items(filteredCustomAlbums, key = { "custom_${it.id}" }) { custom ->
+                CustomAlbumRow(
+                    album = custom,
+                    onClick = { onCustomAlbumClick(custom) },
                 )
             }
+        }
+
+        // Device Folders (MediaStore)
+        item(key = "device_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "DEVICE FOLDERS",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.08.em,
+                    color = colors.onSurfaceVariant,
+                )
+                Text(
+                    text = "${filteredDeviceFolders.size} ${if (filteredDeviceFolders.size == 1) "folder" else "folders"}",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        items(filteredDeviceFolders, key = { it.id }) { folder ->
+            DeviceAlbumRow(
+                album = folder,
+                onClick = { onDeviceFolderClick(folder) },
+            )
         }
 
         item(key = "vault_footer") {
@@ -361,7 +434,7 @@ fun AlbumsScreen(
                             .background(colors.goldAccent),
                     )
                     Text(
-                        text = "Device Archive Ready",
+                        text = "Room Vault Active",
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
@@ -382,6 +455,112 @@ fun AlbumsScreen(
 }
 
 @Composable
+private fun GoodVibesFeaturedCard(
+    count: Int,
+    coverUri: android.net.Uri?,
+    onClick: () -> Unit,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    val context = LocalContext.current
+    val countLabel = "$count ${if (count == 1) "photo" else "photos"}"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceLowest)
+            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverUri != null) {
+                    val req = remember(coverUri) {
+                        ImageRequest.Builder(context)
+                            .data(coverUri)
+                            .size(200)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = "Good Vibes Cover",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = colors.goldAccent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Column {
+                Text(
+                    text = "Good Vibes · Happy",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "Excludes suppressed frames",
+                    fontFamily = PlusJakartaSans,
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(24.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainer)
+                    .border(1.dp, colors.hairline, CircleShape)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = countLabel,
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    color = colors.onSurface,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun VibeCollectionCard(
     vibe: VibeCategory,
     count: Int,
@@ -394,6 +573,7 @@ private fun VibeCollectionCard(
     val countLabel = "$count ${if (count == 1) "photo" else "photos"}"
 
     val icon: ImageVector = when (vibe) {
+        VibeCategory.HAPPY -> Icons.Outlined.AutoAwesome
         VibeCategory.FRIENDS -> Icons.Outlined.Group
         VibeCategory.LANDSCAPE -> Icons.Outlined.FilterHdr
         VibeCategory.SOLO -> Icons.Outlined.Person
@@ -447,7 +627,6 @@ private fun VibeCollectionCard(
                 )
             }
 
-            // Cleanly aligned top-right photo-count pill
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -495,6 +674,110 @@ private fun VibeCollectionCard(
 }
 
 @Composable
+private fun CustomAlbumRow(
+    album: CustomAlbumSummary,
+    onClick: () -> Unit,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    val context = LocalContext.current
+    val countLabel = "${album.photoCount} ${if (album.photoCount == 1) "photo" else "photos"}"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceLowest)
+            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (album.coverUri != null) {
+                    val req = remember(album.coverUri) {
+                        ImageRequest.Builder(context)
+                            .data(album.coverUri)
+                            .size(160)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = album.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoAlbum,
+                        contentDescription = null,
+                        tint = colors.goldAccent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.name,
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = countLabel,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(colors.secondary),
+                    )
+                    Text(
+                        text = "CURATED",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.06.em,
+                        color = colors.secondary,
+                    )
+                }
+            }
+        }
+
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
 private fun DeviceAlbumRow(
     album: AlbumCollection,
     onClick: () -> Unit,
@@ -506,7 +789,6 @@ private fun DeviceAlbumRow(
     val leadingIcon: ImageVector? = when {
         album.id == "device-downloads" -> Icons.Outlined.Download
         album.id == "device-screenshots" -> Icons.Outlined.Screenshot
-        album.coverUri == null && !album.isDeviceFolder -> Icons.Outlined.PhotoAlbum
         album.coverUri == null -> Icons.Outlined.Folder
         else -> null
     }
@@ -584,7 +866,7 @@ private fun DeviceAlbumRow(
                             modifier = Modifier
                                 .size(4.dp)
                                 .clip(CircleShape)
-                                .background(if (album.isAccentTag) colors.secondary else colors.outlineVariant),
+                                .background(colors.outlineVariant),
                         )
                         Text(
                             text = album.tag.uppercase(Locale.US),
@@ -592,7 +874,7 @@ private fun DeviceAlbumRow(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 10.sp,
                             letterSpacing = 0.06.em,
-                            color = if (album.isAccentTag) colors.secondary else colors.onSurfaceVariant,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                 }
@@ -611,14 +893,23 @@ private fun DeviceAlbumRow(
 @Composable
 fun AlbumDetailScreen(
     target: AlbumDetailTarget,
+    photos: List<PhotoItem>,
     gridColumns: Int,
     selectedFilterByPhotoId: Map<Long, FilterPreset>,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     onPhotoClick: (PhotoItem, List<PhotoItem>) -> Unit,
+    onRemovePhotoFromCustomAlbum: (albumId: Long, mediaStoreId: Long) -> Unit,
+    onRenameCustomAlbum: (albumId: Long, newName: String) -> Unit,
+    onDeleteCustomAlbum: (albumId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
+    var editMode by remember(target.customAlbumId) { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val customAlbumId = target.customAlbumId
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
         modifier = modifier.fillMaxSize(),
@@ -630,53 +921,240 @@ fun AlbumDetailScreen(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "detail_header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = target.subtitle.uppercase(Locale.US),
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.08.em,
+                        color = colors.secondary,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = target.title,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.02).em,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${photos.size} ${if (photos.size == 1) "frame" else "frames"} archived",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+
+                if (target.kind == AlbumDetailKind.CUSTOM && customAlbumId != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (photos.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (editMode) colors.primary else colors.surfaceContainer)
+                                    .border(1.dp, colors.hairline, CircleShape)
+                                    .clickable { editMode = !editMode }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (editMode) "Done" else "Edit",
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = if (editMode) colors.onPrimary else colors.onSurface,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceContainer)
+                                .border(1.dp, colors.hairline, CircleShape)
+                                .clickable { showRenameDialog = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Rename Album",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceContainer)
+                                .border(1.dp, colors.hairline, CircleShape)
+                                .clickable { showDeleteConfirm = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Delete Album",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (photos.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "detail_empty") {
+                val emptySubtitle = when (target.kind) {
+                    AlbumDetailKind.CUSTOM -> "Open any photo in the lightbox and tap Bookmark to add frames to this album."
+                    AlbumDetailKind.VIBE -> "Tag photos with \"${target.vibeCategory?.displayName ?: target.title}\" in the lightbox to populate this collection."
+                    AlbumDetailKind.DEVICE -> "No device photos found in this folder."
+                }
+                EmptyGalleryState(
+                    title = "This collection is empty",
+                    subtitle = emptySubtitle,
+                )
+            }
+        } else {
+            items(photos, key = { it.id }) { photo ->
+                val applied = selectedFilterByPhotoId[photo.id] ?: FilterPreset.ORIGINAL
+                Box {
+                    PhotoThumbnailTile(
+                        photo = photo,
+                        gridColumns = gridColumns,
+                        appliedPreset = applied,
+                        onClick = { onPhotoClick(photo, photos) },
+                    )
+                    if (editMode && target.kind == AlbumDetailKind.CUSTOM && customAlbumId != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xD9141414))
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                .clickable { onRemovePhotoFromCustomAlbum(customAlbumId, photo.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove from album",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRenameDialog && customAlbumId != null) {
+        AlbumNameDialog(
+            eyebrow = "CURATE COLLECTION",
+            title = "Rename Album",
+            confirmLabel = "Save",
+            initialName = target.title,
+            onDismiss = { showRenameDialog = false },
+            onConfirm = { newName ->
+                showRenameDialog = false
+                onRenameCustomAlbum(customAlbumId, newName)
+            },
+        )
+    }
+
+    if (showDeleteConfirm && customAlbumId != null) {
+        Dialog(onDismissRequest = { showDeleteConfirm = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceLowest)
+                    .border(1.dp, colors.hairline, RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = target.subtitle.uppercase(Locale.US),
+                    text = "DELETE ALBUM",
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 10.sp,
                     letterSpacing = 0.08.em,
                     color = colors.secondary,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = target.title,
+                    text = "Delete \"${target.title}\"?",
                     fontFamily = PlusJakartaSans,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 24.sp,
-                    letterSpacing = (-0.02).em,
+                    fontSize = 18.sp,
                     color = colors.onSurface,
                 )
                 Text(
-                    text = "${target.photos.size} ${if (target.photos.size == 1) "frame" else "frames"} archived",
+                    text = "Only the album grouping is removed. Your device photos stay untouched.",
                     fontFamily = PlusJakartaSans,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     color = colors.onSurfaceVariant,
                 )
-            }
-        }
-
-        if (target.photos.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "detail_empty") {
-                EmptyGalleryState(
-                    title = "This collection is empty",
-                    subtitle = "No matching device photos in this collection yet. Custom album curation arrives in Milestone 2.",
-                )
-            }
-        } else {
-            items(target.photos, key = { it.id }) { photo ->
-                val applied = selectedFilterByPhotoId[photo.id] ?: FilterPreset.ORIGINAL
-                PhotoThumbnailTile(
-                    photo = photo,
-                    gridColumns = gridColumns,
-                    appliedPreset = applied,
-                    onClick = { onPhotoClick(photo, target.photos) },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainer)
+                            .clickable { showDeleteConfirm = false }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = colors.onSurface,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFB3261E))
+                            .clickable {
+                                showDeleteConfirm = false
+                                onDeleteCustomAlbum(customAlbumId)
+                            }
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Delete",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = Color.White,
+                        )
+                    }
+                }
             }
         }
     }
@@ -685,11 +1163,29 @@ fun AlbumDetailScreen(
 @Composable
 fun CreateAlbumDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, tag: String) -> Unit,
+    onCreate: (name: String) -> Unit,
+) {
+    AlbumNameDialog(
+        eyebrow = "NEW COLLECTION",
+        title = "Create Album",
+        confirmLabel = "Create",
+        initialName = "",
+        onDismiss = onDismiss,
+        onConfirm = onCreate,
+    )
+}
+
+@Composable
+private fun AlbumNameDialog(
+    eyebrow: String,
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
 ) {
     val colors = KeepsakeThemeTokens.colors
-    var name by remember { mutableStateOf("") }
-    var tag by remember { mutableStateOf("") }
+    var name by remember(initialName) { mutableStateOf(initialName) }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -708,7 +1204,7 @@ fun CreateAlbumDialog(
             ) {
                 Column {
                     Text(
-                        text = "NEW COLLECTION",
+                        text = eyebrow,
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp,
@@ -716,7 +1212,7 @@ fun CreateAlbumDialog(
                         color = colors.secondary,
                     )
                     Text(
-                        text = "Create Album",
+                        text = title,
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 18.sp,
@@ -756,22 +1252,6 @@ fun CreateAlbumDialog(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "OPTIONAL VIBE / TAG",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.06.em,
-                    color = colors.onSurfaceVariant,
-                )
-                DialogInputField(
-                    value = tag,
-                    onValueChange = { tag = it.take(14) },
-                    placeholder = "e.g., Curated, 35mm, Travel",
-                )
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -802,12 +1282,12 @@ fun CreateAlbumDialog(
                         .height(40.dp)
                         .clip(CircleShape)
                         .background(if (name.isNotBlank()) colors.primary else colors.surfaceHighest)
-                        .clickable(enabled = name.isNotBlank()) { onCreate(name, tag) }
+                        .clickable(enabled = name.isNotBlank()) { onConfirm(name) }
                         .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Create",
+                        text = confirmLabel,
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,

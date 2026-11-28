@@ -15,29 +15,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HistoryEdu
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -49,12 +58,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.ui.state.KeepsakeUiState
 import com.keepsake.gallery.ui.state.ReminderFrequency
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
@@ -64,6 +75,7 @@ import kotlin.math.roundToInt
 /**
  * Clean Preferences screen (no filter icon in header, no pull indicator).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     uiState: KeepsakeUiState,
@@ -75,9 +87,11 @@ fun SettingsScreen(
     onSetReminderEnabled: (Boolean) -> Unit,
     onSelectReminderFrequency: (ReminderFrequency) -> Unit,
     onCycleReminderTime: () -> Unit,
+    onRestorePhoto: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
+    var showSuppressedSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -243,7 +257,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Live Arrangement Preview
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -283,13 +296,13 @@ fun SettingsScreen(
             }
         }
 
-        // Section 3: Gallery Filter Bar Toggle
+        // Section 3: Gallery Filter Bar & Suppressed Vibes
         item(key = "prefs_tags") {
             SettingsCard {
                 SectionCardHeader(
                     icon = Icons.Outlined.Sell,
-                    title = "Gallery Chrome",
-                    badge = "OPTIONAL",
+                    title = "Gallery Chrome & Vibes",
+                    badge = "CURATION",
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -305,7 +318,7 @@ fun SettingsScreen(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "Display quick category pills at the top of Gallery",
+                            text = "Display Room tag pills at the top of Gallery",
                             fontFamily = PlusJakartaSans,
                             fontSize = 12.sp,
                             color = colors.onSurfaceVariant,
@@ -323,6 +336,70 @@ fun SettingsScreen(
                         ),
                     )
                 }
+
+                // Compact Suppressed Vibes Row
+                val suppressedCount = uiState.suppressedCount
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(10.dp))
+                        .clickable { showSuppressedSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VisibilityOff,
+                            contentDescription = null,
+                            tint = colors.goldAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Suppressed Vibes",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = colors.onSurface,
+                            )
+                            Text(
+                                text = when (suppressedCount) {
+                                    0 -> "No photos hidden from Good Vibes"
+                                    1 -> "1 photo hidden from Good Vibes"
+                                    else -> "$suppressedCount photos hidden from Good Vibes"
+                                },
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceLowest)
+                            .border(1.dp, colors.hairline, CircleShape)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (suppressedCount > 0) "Restore" else "View",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = colors.onSurface,
+                        )
+                    }
+                }
             }
         }
 
@@ -332,7 +409,7 @@ fun SettingsScreen(
                 SectionCardHeader(
                     icon = Icons.Outlined.HistoryEdu,
                     title = "Memory Recollection",
-                    badge = "CURATION",
+                    badge = "REMINDER",
                     accentBadge = true,
                 )
 
@@ -369,7 +446,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Daily / Weekend Segmented Pill
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -484,7 +560,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "KEEPSAKE V1.0 · MILESTONE 1",
+                        text = "KEEPSAKE V2.0 · MILESTONE 2",
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp,
@@ -498,6 +574,167 @@ fun SettingsScreen(
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant.copy(alpha = 0.8f),
                 )
+            }
+        }
+    }
+
+    if (showSuppressedSheet) {
+        val suppressedPhotos = uiState.suppressedPhotos
+        ModalBottomSheet(
+            onDismissRequest = { showSuppressedSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.surfaceLowest,
+            contentColor = colors.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "CURATION FILTER",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.08.em,
+                            color = colors.secondary,
+                        )
+                        Text(
+                            text = "Suppressed Vibes",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            color = colors.onSurface,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainer)
+                            .clickable { showSuppressedSheet = false },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                if (suppressedPhotos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceLow)
+                            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No photos are currently hidden from Good Vibes or Memory Echo.",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 13.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    val context = LocalContext.current
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((suppressedPhotos.size.coerceAtMost(5) * 68).dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(suppressedPhotos, key = { it.id }) { photo ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceLow)
+                                    .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    val req = remember(photo.id) {
+                                        ImageRequest.Builder(context)
+                                            .data(photo.uri)
+                                            .size(128)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = photo.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.surfaceContainer),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = photo.displayName,
+                                            fontFamily = PlusJakartaSans,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = MediaStoreRepository.formatShortDate(photo.dateTakenMillis),
+                                            fontFamily = PlusJakartaSans,
+                                            fontSize = 11.sp,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary)
+                                        .clickable { onRestorePhoto(photo.id) }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Restore,
+                                        contentDescription = null,
+                                        tint = colors.onPrimary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Restore",
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = colors.onPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,250 @@
+package com.keepsake.gallery.data
+
+import com.keepsake.gallery.data.local.AlbumPhotoCrossRef
+import com.keepsake.gallery.data.local.CustomAlbumDao
+import com.keepsake.gallery.data.local.CustomAlbumEntity
+import com.keepsake.gallery.data.local.PhotoMetaDao
+import com.keepsake.gallery.data.local.PhotoMetaEntity
+import com.keepsake.gallery.data.model.AlbumCollection
+import com.keepsake.gallery.data.model.PhotoExif
+import com.keepsake.gallery.data.model.PhotoItem
+import com.keepsake.gallery.data.model.VibeCategory
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Single source of truth coordinating MediaStore device photos and Room persistence.
+ */
+class KeepsakeRepository(
+    private val mediaStoreRepository: MediaStoreRepository?,
+    private val photoMetaDao: PhotoMetaDao,
+    private val customAlbumDao: CustomAlbumDao,
+) {
+    val allPhotoMeta: Flow<List<PhotoMetaEntity>> = photoMetaDao.observeAllMeta()
+    val suppressedPhotoMeta: Flow<List<PhotoMetaEntity>> = photoMetaDao.observeSuppressedMeta()
+    val customAlbums: Flow<List<CustomAlbumEntity>> = customAlbumDao.observeAllAlbums()
+    val albumCrossRefs: Flow<List<AlbumPhotoCrossRef>> = customAlbumDao.observeAllCrossRefs()
+
+    suspend fun loadDevicePhotos(): List<PhotoItem> =
+        mediaStoreRepository?.loadDevicePhotos().orEmpty()
+
+    suspend fun loadExifForPhoto(photo: PhotoItem): PhotoExif? =
+        mediaStoreRepository?.loadExifForPhoto(photo)
+
+    fun buildDeviceFolders(photos: List<PhotoItem>): List<AlbumCollection> =
+        mediaStoreRepository?.buildDeviceFolders(photos).orEmpty()
+
+    suspend fun createAlbum(name: String, initialMediaStoreId: Long? = null): Long {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Album name must not be blank" }
+        val now = System.currentTimeMillis()
+        val albumId = customAlbumDao.insertAlbum(
+            CustomAlbumEntity(
+                name = cleanName,
+                coverMediaStoreId = initialMediaStoreId,
+                createdAt = now,
+            )
+        )
+        if (initialMediaStoreId != null) {
+            customAlbumDao.addPhotoToAlbum(
+                AlbumPhotoCrossRef(
+                    albumId = albumId,
+                    mediaStoreId = initialMediaStoreId,
+                    addedAt = now,
+                )
+            )
+        }
+        return albumId
+    }
+
+    suspend fun renameAlbum(albumId: Long, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        customAlbumDao.renameAlbum(albumId, cleanName)
+    }
+
+    suspend fun deleteAlbum(albumId: Long) {
+        customAlbumDao.deleteAlbumById(albumId)
+    }
+
+    /**
+     * Toggles [mediaStoreId] membership in [albumId]. Returns true if added, false if removed.
+     */
+    suspend fun togglePhotoInAlbum(albumId: Long, mediaStoreId: Long): Boolean {
+        val existing = customAlbumDao.getCrossRef(albumId, mediaStoreId)
+        return if (existing != null) {
+            customAlbumDao.removePhotoFromAlbum(albumId, mediaStoreId)
+            val fallbackCover = customAlbumDao.getLatestPhotoIdInAlbum(albumId)
+            customAlbumDao.updateCover(albumId, fallbackCover)
+            false
+        } else {
+            customAlbumDao.addPhotoToAlbum(
+                AlbumPhotoCrossRef(
+                    albumId = albumId,
+                    mediaStoreId = mediaStoreId,
+                    addedAt = System.currentTimeMillis(),
+                )
+            )
+            customAlbumDao.updateCover(albumId, mediaStoreId)
+            true
+        }
+    }
+
+    suspend fun removePhotoFromAlbum(albumId: Long, mediaStoreId: Long) {
+        customAlbumDao.removePhotoFromAlbum(albumId, mediaStoreId)
+        val fallbackCover = customAlbumDao.getLatestPhotoIdInAlbum(albumId)
+        customAlbumDao.updateCover(albumId, fallbackCover)
+    }
+
+    suspend fun toggleUserTag(mediaStoreId: Long, tag: String): List<String> {
+        val cleanTag = tag.trim()
+        if (cleanTag.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId)
+        val currentTags = parseTags(current?.userTags)
+        val updatedTags = if (currentTags.any { it.equals(cleanTag, ignoreCase = true) }) {
+            currentTags.filterNot { it.equals(cleanTag, ignoreCase = true) }
+        } else {
+            currentTags + cleanTag
+        }
+        val csv = formatTags(updatedTags)
+        val nextMeta = (current ?: PhotoMetaEntity(mediaStoreId = mediaStoreId)).copy(
+            userTags = csv,
+            updatedAt = now,
+        )
+        photoMetaDao.upsertMeta(nextMeta)
+        return updatedTags
+    }
+
+    suspend fun addUserTag(mediaStoreId: Long, tag: String): List<String> {
+        val cleanTag = tag.trim()
+        if (cleanTag.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId)
+        val currentTags = parseTags(current?.userTags)
+        if (currentTags.any { it.equals(cleanTag, ignoreCase = true) }) {
+            return currentTags
+        }
+        val updatedTags = currentTags + cleanTag
+        val nextMeta = (current ?: PhotoMetaEntity(mediaStoreId = mediaStoreId)).copy(
+            userTags = formatTags(updatedTags),
+            updatedAt = now,
+        )
+        photoMetaDao.upsertMeta(nextMeta)
+        return updatedTags
+    }
+
+    suspend fun removeUserTag(mediaStoreId: Long, tag: String): List<String> {
+        val cleanTag = tag.trim()
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId) ?: return emptyList()
+        val updatedTags = parseTags(current.userTags).filterNot { it.equals(cleanTag, ignoreCase = true) }
+        photoMetaDao.upsertMeta(
+            current.copy(
+                userTags = formatTags(updatedTags),
+                updatedAt = now,
+            )
+        )
+        return updatedTags
+    }
+
+    suspend fun setSuppressed(mediaStoreId: Long, suppressed: Boolean) {
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId)
+        if (current == null) {
+            photoMetaDao.upsertMeta(
+                PhotoMetaEntity(
+                    mediaStoreId = mediaStoreId,
+                    isSuppressed = suppressed,
+                    updatedAt = now,
+                )
+            )
+        } else {
+            photoMetaDao.upsertMeta(
+                current.copy(
+                    isSuppressed = suppressed,
+                    updatedAt = now,
+                )
+            )
+        }
+    }
+
+    companion object {
+        val PRESET_TAGS = listOf("Happy", "Friends", "Landscape", "Solo", "Abstract")
+
+        fun parseTags(csv: String?): List<String> {
+            if (csv.isNullOrBlank()) return emptyList()
+            val seen = LinkedHashMap<String, String>()
+            csv.split(',').forEach { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty()) {
+                    val key = trimmed.lowercase()
+                    if (!seen.containsKey(key)) {
+                        seen[key] = trimmed
+                    }
+                }
+            }
+            return seen.values.toList()
+        }
+
+        fun formatTags(tags: List<String>): String {
+            val seen = LinkedHashMap<String, String>()
+            tags.forEach { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty()) {
+                    val key = trimmed.lowercase()
+                    if (!seen.containsKey(key)) {
+                        seen[key] = trimmed
+                    }
+                }
+            }
+            return seen.values.joinToString(",")
+        }
+
+        fun effectiveTags(meta: PhotoMetaEntity?): List<String> {
+            if (meta == null) return emptyList()
+            val combined = parseTags(meta.userTags) + parseTags(meta.aiTags)
+            val seen = LinkedHashMap<String, String>()
+            combined.forEach { t ->
+                val key = t.lowercase()
+                if (!seen.containsKey(key)) seen[key] = t
+            }
+            return seen.values.toList()
+        }
+
+        fun matchesVibeCollection(
+            vibe: VibeCategory,
+            meta: PhotoMetaEntity?,
+        ): Boolean {
+            if (meta == null) return false
+            val tags = effectiveTags(meta)
+            return when (vibe) {
+                VibeCategory.HAPPY -> {
+                    !meta.isSuppressed && (
+                        meta.isVerifiedGoodVibe ||
+                            tags.any {
+                                it.equals("Happy", ignoreCase = true) ||
+                                    it.equals("Good Vibes", ignoreCase = true)
+                            }
+                    )
+                }
+                else -> tags.any { it.equals(vibe.displayName, ignoreCase = true) }
+            }
+        }
+
+        fun selectMemoryEchoPhoto(
+            photos: List<PhotoItem>,
+            metaById: Map<Long, PhotoMetaEntity>,
+        ): PhotoItem? {
+            val eligible = photos.filter { photo ->
+                metaById[photo.id]?.isSuppressed != true
+            }
+            if (eligible.isEmpty()) return null
+            val goodVibeCandidate = eligible.firstOrNull { photo ->
+                val meta = metaById[photo.id]
+                meta != null && matchesVibeCollection(VibeCategory.HAPPY, meta)
+            }
+            if (goodVibeCandidate != null) return goodVibeCandidate
+            return eligible.lastOrNull()?.takeIf { eligible.size > 4 } ?: eligible.firstOrNull()
+        }
+    }
+}

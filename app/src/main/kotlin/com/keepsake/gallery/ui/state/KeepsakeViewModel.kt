@@ -4,20 +4,26 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.keepsake.gallery.data.MediaStoreRepository
+import com.keepsake.gallery.KeepsakeApplication
+import com.keepsake.gallery.data.KeepsakeRepository
+import com.keepsake.gallery.data.local.AlbumPhotoCrossRef
+import com.keepsake.gallery.data.local.CustomAlbumEntity
+import com.keepsake.gallery.data.local.PhotoMetaEntity
 import com.keepsake.gallery.data.model.AlbumCollection
+import com.keepsake.gallery.data.model.CustomAlbumSummary
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.data.model.VibeCategory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class KeepsakeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = MediaStoreRepository(application.applicationContext)
+    private val repository: KeepsakeRepository = (application as KeepsakeApplication).repository
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
@@ -36,15 +42,94 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     )
     val uiState: StateFlow<KeepsakeUiState> = _uiState.asStateFlow()
 
+    private val devicePhotosFlow = MutableStateFlow<List<PhotoItem>>(emptyList())
+
+    init {
+        viewModelScope.launch {
+            combine(
+                devicePhotosFlow,
+                repository.allPhotoMeta,
+                repository.customAlbums,
+                repository.albumCrossRefs,
+            ) { photos, metaList, albums, crossRefs ->
+                val metaById = metaList.associateBy { it.mediaStoreId }
+                val photoById = photos.associateBy { it.id }
+                val refsByAlbum = crossRefs.groupBy { it.albumId }
+                val summaries = buildAlbumSummaries(albums, refsByAlbum, photoById)
+                Triple(metaById, summaries, photos)
+            }.collect { (metaById, summaries, photos) ->
+                _uiState.update { state ->
+                    val updatedDetail = state.albumDetailTarget?.let { target ->
+                        if (target.kind == AlbumDetailKind.CUSTOM) {
+                            val matchingAlbum = summaries.firstOrNull { it.id == target.customAlbumId }
+                            if (matchingAlbum != null) {
+                                target.copy(title = matchingAlbum.name)
+                            } else {
+                                null
+                            }
+                        } else {
+                            target
+                        }
+                    }
+                    val nextTab = if (state.activeTab == KeepsakeTab.ALBUM_DETAIL && updatedDetail == null) {
+                        KeepsakeTab.ALBUMS
+                    } else {
+                        state.activeTab
+                    }
+                    val validFilter = if (
+                        state.activeFilterTag == KeepsakeUiState.FILTER_ALL ||
+                        KeepsakeRepository.PRESET_TAGS.any { it.equals(state.activeFilterTag, ignoreCase = true) } ||
+                        metaById.values.any { m ->
+                            KeepsakeRepository.effectiveTags(m).any { it.equals(state.activeFilterTag, ignoreCase = true) }
+                        }
+                    ) {
+                        state.activeFilterTag
+                    } else {
+                        KeepsakeUiState.FILTER_ALL
+                    }
+
+                    state.copy(
+                        allPhotos = photos,
+                        photoMetaById = metaById,
+                        customAlbums = summaries,
+                        albumDetailTarget = updatedDetail,
+                        activeTab = nextTab,
+                        activeFilterTag = validFilter,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildAlbumSummaries(
+        albums: List<CustomAlbumEntity>,
+        refsByAlbum: Map<Long, List<AlbumPhotoCrossRef>>,
+        photoById: Map<Long, PhotoItem>,
+    ): List<CustomAlbumSummary> {
+        return albums.map { album ->
+            val refs = refsByAlbum[album.id].orEmpty()
+            val presentIds = refs.map { it.mediaStoreId }.filter { photoById.containsKey(it) }
+            val coverUri = album.coverMediaStoreId?.let { photoById[it]?.uri }
+                ?: presentIds.firstOrNull()?.let { photoById[it]?.uri }
+            CustomAlbumSummary(
+                id = album.id,
+                name = album.name,
+                photoCount = presentIds.size,
+                coverUri = coverUri,
+                photoIds = presentIds,
+            )
+        }
+    }
+
     fun onPermissionUpdated(granted: Boolean) {
         _uiState.update { it.copy(hasMediaPermission = granted) }
         if (granted) {
             refreshPhotos()
         } else {
+            devicePhotosFlow.value = emptyList()
             _uiState.update {
                 it.copy(
                     isLoadingPhotos = false,
-                    allPhotos = emptyList(),
                     deviceFolders = repository.buildDeviceFolders(emptyList()),
                 )
             }
@@ -56,10 +141,10 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isLoadingPhotos = true) }
             val loaded = repository.loadDevicePhotos()
             val folders = repository.buildDeviceFolders(loaded)
+            devicePhotosFlow.value = loaded
             _uiState.update { state ->
                 state.copy(
                     isLoadingPhotos = false,
-                    allPhotos = loaded,
                     deviceFolders = folders,
                 )
             }
@@ -111,7 +196,7 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(showTagFilterBar = show) }
     }
 
-    fun selectFilterTag(tag: GalleryFilterTag) {
+    fun selectFilterTag(tag: String) {
         _uiState.update { it.copy(activeFilterTag = tag) }
     }
 
@@ -120,34 +205,44 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openVibeCollection(vibe: VibeCategory) {
-        val photos = _uiState.value.photosForVibe(vibe)
+        val subtitle = if (vibe == VibeCategory.HAPPY) "Good Vibes Collection" else "Vibe Collection"
+        val title = if (vibe == VibeCategory.HAPPY) "Good Vibes" else vibe.displayName
         _uiState.update {
             it.copy(
                 activeTab = KeepsakeTab.ALBUM_DETAIL,
                 albumDetailTarget = AlbumDetailTarget(
-                    title = vibe.displayName,
-                    subtitle = "Vibe Collection",
-                    photos = photos,
+                    kind = AlbumDetailKind.VIBE,
+                    title = title,
+                    subtitle = subtitle,
+                    vibeCategory = vibe,
                 ),
             )
         }
     }
 
-    fun openDeviceOrCustomAlbum(album: AlbumCollection) {
-        val photos = if (album.isDeviceFolder && album.folderKey != null) {
-            _uiState.value.allPhotos.filter {
-                MediaStoreRepository.normalizeDeviceBucket(it) == album.folderKey
-            }
-        } else {
-            emptyList()
-        }
+    fun openDeviceFolder(album: AlbumCollection) {
         _uiState.update {
             it.copy(
                 activeTab = KeepsakeTab.ALBUM_DETAIL,
                 albumDetailTarget = AlbumDetailTarget(
+                    kind = AlbumDetailKind.DEVICE,
                     title = album.name,
-                    subtitle = if (album.isDeviceFolder) "Device Folder" else "Curated Placeholder",
-                    photos = photos,
+                    subtitle = "Device Folder",
+                    folderKey = album.folderKey,
+                ),
+            )
+        }
+    }
+
+    fun openCustomAlbum(album: CustomAlbumSummary) {
+        _uiState.update {
+            it.copy(
+                activeTab = KeepsakeTab.ALBUM_DETAIL,
+                albumDetailTarget = AlbumDetailTarget(
+                    kind = AlbumDetailKind.CUSTOM,
+                    title = album.name,
+                    subtitle = "Custom Album",
+                    customAlbumId = album.id,
                 ),
             )
         }
@@ -157,29 +252,120 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         selectTab(KeepsakeTab.ALBUMS)
     }
 
-    fun openCreateAlbumDialog(show: Boolean) {
-        _uiState.update { it.copy(showCreateAlbumDialog = show) }
-    }
-
-    fun createPlaceholderAlbum(name: String, tag: String) {
-        val trimmedName = name.trim()
-        if (trimmedName.isBlank()) return
-        val trimmedTag = tag.trim().ifBlank { "Curated" }
-        val newAlbum = AlbumCollection(
-            id = "placeholder-${System.currentTimeMillis()}",
-            name = trimmedName,
-            tag = trimmedTag,
-            isDeviceFolder = false,
-            isAccentTag = true,
-            photoCount = 0,
-        )
+    fun openCreateAlbumDialog(show: Boolean, attachPhotoId: Long? = null) {
         _uiState.update {
             it.copy(
-                placeholderAlbums = listOf(newAlbum) + it.placeholderAlbums,
-                showCreateAlbumDialog = false,
-                toastMessage = "Created album \"$trimmedName\" (UI placeholder)",
+                showCreateAlbumDialog = show,
+                createAlbumForPhotoId = if (show) attachPhotoId else null,
             )
         }
+    }
+
+    fun createCustomAlbum(name: String, attachPhotoId: Long? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            repository.createAlbum(trimmed, initialMediaStoreId = attachPhotoId)
+            _uiState.update {
+                it.copy(
+                    showCreateAlbumDialog = false,
+                    createAlbumForPhotoId = null,
+                    undoSuppressPhotoId = null,
+                    toastMessage = if (attachPhotoId != null) {
+                        "Created \"$trimmed\" & added photo"
+                    } else {
+                        "Created album \"$trimmed\""
+                    },
+                )
+            }
+        }
+    }
+
+    fun renameCustomAlbum(albumId: Long, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            repository.renameAlbum(albumId, trimmed)
+            showToast("Renamed album to \"$trimmed\"")
+        }
+    }
+
+    fun deleteCustomAlbum(albumId: Long) {
+        viewModelScope.launch {
+            repository.deleteAlbum(albumId)
+            _uiState.update {
+                it.copy(
+                    albumDetailTarget = null,
+                    activeTab = KeepsakeTab.ALBUMS,
+                    undoSuppressPhotoId = null,
+                    toastMessage = "Album deleted",
+                )
+            }
+        }
+    }
+
+    fun togglePhotoInAlbum(albumId: Long, albumName: String, mediaStoreId: Long) {
+        viewModelScope.launch {
+            val added = repository.togglePhotoInAlbum(albumId, mediaStoreId)
+            showToast(if (added) "Added to $albumName" else "Removed from $albumName")
+        }
+    }
+
+    fun removePhotoFromAlbum(albumId: Long, mediaStoreId: Long) {
+        viewModelScope.launch {
+            repository.removePhotoFromAlbum(albumId, mediaStoreId)
+            showToast("Removed from album")
+        }
+    }
+
+    fun toggleUserTag(mediaStoreId: Long, tag: String) {
+        viewModelScope.launch {
+            repository.toggleUserTag(mediaStoreId, tag)
+        }
+    }
+
+    fun addUserTag(mediaStoreId: Long, tag: String) {
+        val trimmed = tag.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            repository.addUserTag(mediaStoreId, trimmed)
+            showToast("Tagged \"$trimmed\"")
+        }
+    }
+
+    fun removeUserTag(mediaStoreId: Long, tag: String) {
+        viewModelScope.launch {
+            repository.removeUserTag(mediaStoreId, tag)
+        }
+    }
+
+    fun suppressPhoto(mediaStoreId: Long) {
+        viewModelScope.launch {
+            repository.setSuppressed(mediaStoreId, suppressed = true)
+            _uiState.update {
+                it.copy(
+                    undoSuppressPhotoId = mediaStoreId,
+                    toastMessage = "Hidden from Good Vibes & Memory Echo",
+                )
+            }
+        }
+    }
+
+    fun restorePhoto(mediaStoreId: Long) {
+        viewModelScope.launch {
+            repository.setSuppressed(mediaStoreId, suppressed = false)
+            _uiState.update {
+                it.copy(
+                    undoSuppressPhotoId = null,
+                    toastMessage = "Restored to Good Vibes",
+                )
+            }
+        }
+    }
+
+    fun undoSuppression() {
+        val photoId = _uiState.value.undoSuppressPhotoId ?: return
+        restorePhoto(photoId)
     }
 
     fun setReminderEnabled(enabled: Boolean) {
@@ -238,7 +424,7 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     fun ensureExifLoaded(photo: PhotoItem) {
         if (_uiState.value.exifCache.containsKey(photo.id)) return
         viewModelScope.launch {
-            val exif = repository.loadExifForPhoto(photo)
+            val exif = repository.loadExifForPhoto(photo) ?: return@launch
             _uiState.update { state ->
                 state.copy(exifCache = state.exifCache + (photo.id to exif))
             }
@@ -246,11 +432,21 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun showToast(message: String) {
-        _uiState.update { it.copy(toastMessage = message) }
+        _uiState.update {
+            it.copy(
+                undoSuppressPhotoId = null,
+                toastMessage = message,
+            )
+        }
     }
 
     fun clearToast() {
-        _uiState.update { it.copy(toastMessage = null) }
+        _uiState.update {
+            it.copy(
+                undoSuppressPhotoId = null,
+                toastMessage = null,
+            )
+        }
     }
 
     companion object {

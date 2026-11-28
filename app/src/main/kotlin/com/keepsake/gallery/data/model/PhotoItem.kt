@@ -51,9 +51,10 @@ data class PhotoExif(
 )
 
 /**
- * Milestone 1 Vibe Collections (2-column grid in Albums).
+ * Milestone 2 Vibe Collections (Happy / Good Vibes, Friends, Landscape, Solo, Abstract).
  */
 enum class VibeCategory(val displayName: String) {
+    HAPPY("Happy"),
     FRIENDS("Friends"),
     LANDSCAPE("Landscape"),
     SOLO("Solo"),
@@ -61,7 +62,19 @@ enum class VibeCategory(val displayName: String) {
 }
 
 /**
- * Device / Placeholder Album descriptor shown in Albums tab.
+ * Custom Room album summary with live cover and photo count.
+ */
+@Immutable
+data class CustomAlbumSummary(
+    val id: Long,
+    val name: String,
+    val photoCount: Int,
+    val coverUri: Uri? = null,
+    val photoIds: List<Long> = emptyList(),
+)
+
+/**
+ * Device folder descriptor shown in Albums tab.
  */
 @Immutable
 data class AlbumCollection(

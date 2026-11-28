@@ -19,7 +19,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +61,7 @@ import com.keepsake.gallery.ui.screens.LightboxScreen
 import com.keepsake.gallery.ui.screens.SettingsScreen
 import com.keepsake.gallery.ui.state.KeepsakeTab
 import com.keepsake.gallery.ui.state.KeepsakeViewModel
+import com.keepsake.gallery.ui.theme.ExhibitionGold
 import com.keepsake.gallery.ui.theme.KeepsakeTheme
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 import com.keepsake.gallery.ui.theme.PlusJakartaSans
@@ -147,7 +151,6 @@ private fun KeepsakeRoot(
         viewModel.onPermissionUpdated(hasAnyGalleryPermission())
     }
 
-    // Request or check permission on first composition and on resume
     LaunchedEffect(Unit) {
         val granted = hasAnyGalleryPermission()
         viewModel.onPermissionUpdated(granted)
@@ -166,9 +169,9 @@ private fun KeepsakeRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(uiState.toastMessage) {
+    LaunchedEffect(uiState.toastMessage, uiState.undoSuppressPhotoId) {
         if (uiState.toastMessage != null) {
-            delay(2300)
+            delay(if (uiState.undoSuppressPhotoId != null) 3800L else 2300L)
             viewModel.clearToast()
         }
     }
@@ -217,7 +220,8 @@ private fun KeepsakeRoot(
                         onSearchChange = viewModel::updateAlbumSearch,
                         onNewAlbumClick = { viewModel.openCreateAlbumDialog(true) },
                         onVibeClick = viewModel::openVibeCollection,
-                        onAlbumClick = viewModel::openDeviceOrCustomAlbum,
+                        onCustomAlbumClick = viewModel::openCustomAlbum,
+                        onDeviceFolderClick = viewModel::openDeviceFolder,
                         onGrantPermission = { permissionLauncher.launch(requiredPermissions) },
                         onOpenAppSettings = openAppSettings,
                     )
@@ -229,11 +233,15 @@ private fun KeepsakeRoot(
                         ElasticPullArchiveContainer(topOffset = topBarHeight) {
                             AlbumDetailScreen(
                                 target = target,
+                                photos = uiState.photosForAlbumDetail(target),
                                 gridColumns = uiState.gridColumns,
                                 selectedFilterByPhotoId = uiState.selectedFilterByPhotoId,
                                 topContentPadding = topBarHeight,
                                 bottomContentPadding = bottomDockClearance,
                                 onPhotoClick = viewModel::openLightbox,
+                                onRemovePhotoFromCustomAlbum = viewModel::removePhotoFromAlbum,
+                                onRenameCustomAlbum = viewModel::renameCustomAlbum,
+                                onDeleteCustomAlbum = viewModel::deleteCustomAlbum,
                             )
                         }
                     }
@@ -249,6 +257,7 @@ private fun KeepsakeRoot(
                     onSetReminderEnabled = viewModel::setReminderEnabled,
                     onSelectReminderFrequency = viewModel::setReminderFrequency,
                     onCycleReminderTime = viewModel::cycleReminderTime,
+                    onRestorePhoto = viewModel::restorePhoto,
                 )
             }
         }
@@ -274,41 +283,6 @@ private fun KeepsakeRoot(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
-        // Create New Album UI Placeholder Modal
-        if (uiState.showCreateAlbumDialog) {
-            CreateAlbumDialog(
-                onDismiss = { viewModel.openCreateAlbumDialog(false) },
-                onCreate = viewModel::createPlaceholderAlbum,
-            )
-        }
-
-        // Subtle Action Toast
-        AnimatedVisibility(
-            visible = uiState.toastMessage != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 82.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xFF1A1C1A))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
-            ) {
-                Text(
-                    text = uiState.toastMessage.orEmpty(),
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    color = Color.White,
-                )
-            }
-        }
-
         // Full-Screen Dark Exhibition Lightbox
         AnimatedVisibility(
             visible = uiState.lightboxSession != null,
@@ -322,10 +296,75 @@ private fun KeepsakeRoot(
                     session = session,
                     selectedFilterByPhotoId = uiState.selectedFilterByPhotoId,
                     exifCache = uiState.exifCache,
+                    customAlbums = uiState.customAlbums,
+                    allCustomTagsInRoom = uiState.allCustomTagsInRoom,
+                    tagsForPhoto = uiState::tagsForPhoto,
+                    isPhotoSuppressed = uiState::isSuppressed,
                     onEnsureExif = viewModel::ensureExifLoaded,
                     onSelectPreset = viewModel::selectFilterPreset,
+                    onToggleTag = viewModel::toggleUserTag,
+                    onAddCustomTag = viewModel::addUserTag,
+                    onRemoveTag = viewModel::removeUserTag,
+                    onTogglePhotoInAlbum = viewModel::togglePhotoInAlbum,
+                    onCreateAlbumFromSheet = { photoId ->
+                        viewModel.openCreateAlbumDialog(show = true, attachPhotoId = photoId)
+                    },
+                    onSuppressPhoto = viewModel::suppressPhoto,
+                    onRestorePhoto = viewModel::restorePhoto,
                     onClose = viewModel::closeLightbox,
                 )
+            }
+        }
+
+        // Create New Album Modal (renders above both Albums and Lightbox sheets)
+        if (uiState.showCreateAlbumDialog) {
+            CreateAlbumDialog(
+                onDismiss = { viewModel.openCreateAlbumDialog(false) },
+                onCreate = { name ->
+                    viewModel.createCustomAlbum(name, attachPhotoId = uiState.createAlbumForPhotoId)
+                },
+            )
+        }
+
+        // Subtle Action Toast / Suppression Undo Snackbar (renders above Lightbox too)
+        AnimatedVisibility(
+            visible = uiState.toastMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (uiState.lightboxSession != null) 72.dp else 82.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF1A1C1A))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = uiState.toastMessage.orEmpty(),
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    color = Color.White,
+                )
+                if (uiState.undoSuppressPhotoId != null) {
+                    Text(
+                        text = "UNDO",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = ExhibitionGold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = viewModel::undoSuppression)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
     }
