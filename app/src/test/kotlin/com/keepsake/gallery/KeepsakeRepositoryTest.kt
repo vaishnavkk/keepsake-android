@@ -163,6 +163,41 @@ class KeepsakeRepositoryTest {
         assertEquals(20L, KeepsakeRepository.selectMemoryEchoPhoto(photos, metaById)?.id)
     }
 
+    @Test
+    fun selectReminderPhoto_excludesSuppressedPrioritizesVerifiedAndEnforces14DayCooldown() = runTest {
+        val photos = listOf(samplePhoto(101L), samplePhoto(102L), samplePhoto(103L), samplePhoto(104L))
+        val dayMs = 24L * 60L * 60L * 1000L
+        val now = 1_800_000_000_000L
+
+        // 101: highest score, verified good vibe, BUT suppressed -> must NEVER be picked
+        repository.saveAiClassification(101L, listOf("Friends", "Happy"), vibeScore = 0.99f, isVerifiedGoodVibe = true)
+        repository.setSuppressed(101L, suppressed = true)
+
+        // 102: verified good vibe, reminded 2 days ago (within 14-day cooldown)
+        repository.saveAiClassification(102L, listOf("Happy"), vibeScore = 0.92f, isVerifiedGoodVibe = true)
+        photoMetaDao.upsertMeta(photoMetaDao.getMeta(102L)!!.copy(lastRemindedAt = now - 2 * dayMs))
+
+        // 103: verified good vibe, reminded 16 days ago (past 14-day cooldown)
+        repository.saveAiClassification(103L, listOf("Solo", "Happy"), vibeScore = 0.78f, isVerifiedGoodVibe = true)
+        photoMetaDao.upsertMeta(photoMetaDao.getMeta(103L)!!.copy(lastRemindedAt = now - 16 * dayMs))
+
+        // 104: NOT verified, never reminded (lower priority than verified 103)
+        repository.saveAiClassification(104L, listOf("Landscape"), vibeScore = 0.50f, isVerifiedGoodVibe = false)
+
+        // First pick: 103L (verified + past 14-day cooldown; 102 is in cooldown, 101 is suppressed)
+        val firstPick = repository.selectReminderPhoto(nowMillis = now, availablePhotos = photos)
+        assertEquals(103L, firstPick?.id)
+        assertEquals(now, photoMetaDao.getMeta(103L)?.lastRemindedAt)
+
+        // Now add a brand new never-reminded verified photo 105L; next pick at now + 1 day prefers lastRemindedAt == 0L
+        val photosWithNew = photos + samplePhoto(105L)
+        repository.saveAiClassification(105L, listOf("Friends", "Happy"), vibeScore = 0.75f, isVerifiedGoodVibe = true)
+        val nextDay = now + 1 * dayMs
+        val secondPick = repository.selectReminderPhoto(nowMillis = nextDay, availablePhotos = photosWithNew)
+        assertEquals(105L, secondPick?.id)
+        assertEquals(nextDay, photoMetaDao.getMeta(105L)?.lastRemindedAt)
+    }
+
     private fun samplePhoto(id: Long) = PhotoItem(
         id = id,
         uriString = "content://media/external/images/media/$id",

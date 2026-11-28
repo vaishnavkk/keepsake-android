@@ -17,6 +17,10 @@ import com.keepsake.gallery.data.model.CustomAlbumSummary
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.data.model.VibeCategory
+import com.keepsake.gallery.reminders.ReminderCadence
+import com.keepsake.gallery.reminders.ReminderPreferences
+import com.keepsake.gallery.reminders.ReminderScheduler
+import com.keepsake.gallery.reminders.ReminderSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,19 +32,18 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
 
     private val repository: KeepsakeRepository = (application as KeepsakeApplication).repository
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val initialReminder = ReminderPreferences.load(application)
+    private var pendingDeepLinkMediaId: Long? = null
 
     private val _uiState = MutableStateFlow(
         KeepsakeUiState(
             isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
             gridColumns = prefs.getInt(KEY_GRID_COLUMNS, 3).coerceIn(3, 10),
             showTagFilterBar = prefs.getBoolean(KEY_SHOW_TAG_BAR, true),
-            reminderEnabled = prefs.getBoolean(KEY_REMINDER_ENABLED, true),
-            reminderFrequency = if (prefs.getString(KEY_REMINDER_FREQ, "DAILY") == "WEEKEND") {
-                ReminderFrequency.WEEKEND
-            } else {
-                ReminderFrequency.DAILY
-            },
-            reminderTimeLabel = prefs.getString(KEY_REMINDER_TIME, "9:00 AM") ?: "9:00 AM",
+            reminderEnabled = initialReminder.remindersEnabled,
+            reminderCadence = initialReminder.reminderCadence,
+            reminderHour = initialReminder.reminderHour,
+            reminderMinute = initialReminder.reminderMinute,
         )
     )
     val uiState: StateFlow<KeepsakeUiState> = _uiState.asStateFlow()
@@ -173,6 +176,14 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                     isLoadingPhotos = false,
                     deviceFolders = folders,
                 )
+            }
+            val deepLinkId = pendingDeepLinkMediaId
+            if (deepLinkId != null) {
+                val match = loaded.firstOrNull { it.id == deepLinkId }
+                pendingDeepLinkMediaId = null
+                if (match != null) {
+                    openLightbox(match, loaded)
+                }
             }
         }
     }
@@ -402,30 +413,77 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setReminderEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_REMINDER_ENABLED, enabled).apply()
+        val current = _uiState.value
+        val nextSettings = ReminderSettings(
+            remindersEnabled = enabled,
+            reminderCadence = current.reminderCadence,
+            reminderHour = current.reminderHour,
+            reminderMinute = current.reminderMinute,
+        )
+        ReminderPreferences.save(getApplication(), nextSettings)
+        ReminderScheduler.scheduleNext(getApplication(), nextSettings, replaceExisting = true)
         _uiState.update { it.copy(reminderEnabled = enabled) }
     }
 
-    fun setReminderFrequency(freq: ReminderFrequency) {
-        val nextTime = if (freq == ReminderFrequency.DAILY) "9:00 AM" else "10:00 AM"
-        prefs.edit()
-            .putString(KEY_REMINDER_FREQ, freq.name)
-            .putString(KEY_REMINDER_TIME, nextTime)
-            .apply()
+    fun setReminderCadence(cadence: ReminderCadence) {
+        val current = _uiState.value
+        val defaultHour = if (cadence == ReminderCadence.DAILY) 9 else 10
+        val nextSettings = ReminderSettings(
+            remindersEnabled = current.reminderEnabled,
+            reminderCadence = cadence,
+            reminderHour = defaultHour,
+            reminderMinute = 0,
+        )
+        ReminderPreferences.save(getApplication(), nextSettings)
+        ReminderScheduler.scheduleNext(getApplication(), nextSettings, replaceExisting = true)
         _uiState.update {
             it.copy(
-                reminderFrequency = freq,
-                reminderTimeLabel = nextTime,
+                reminderCadence = cadence,
+                reminderHour = defaultHour,
+                reminderMinute = 0,
             )
         }
     }
 
-    fun cycleReminderTime() {
-        val options = listOf("8:00 AM", "9:00 AM", "10:00 AM", "6:00 PM", "8:30 PM")
-        val currentIdx = options.indexOf(_uiState.value.reminderTimeLabel)
-        val next = options[(currentIdx + 1) % options.size]
-        prefs.edit().putString(KEY_REMINDER_TIME, next).apply()
-        _uiState.update { it.copy(reminderTimeLabel = next) }
+    fun setReminderTime(hour: Int, minute: Int) {
+        val current = _uiState.value
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        val nextSettings = ReminderSettings(
+            remindersEnabled = current.reminderEnabled,
+            reminderCadence = current.reminderCadence,
+            reminderHour = safeHour,
+            reminderMinute = safeMinute,
+        )
+        ReminderPreferences.save(getApplication(), nextSettings)
+        ReminderScheduler.scheduleNext(getApplication(), nextSettings, replaceExisting = true)
+        _uiState.update {
+            it.copy(
+                reminderHour = safeHour,
+                reminderMinute = safeMinute,
+            )
+        }
+    }
+
+    fun sendTestReminder() {
+        if (!_uiState.value.hasMediaPermission) {
+            showToast("Grant photo access to test memory reminders")
+            return
+        }
+        ReminderScheduler.sendTestReminderNow(getApplication())
+        showToast("Sending test memory notification...")
+    }
+
+    fun openPhotoFromReminderIntent(mediaStoreId: Long) {
+        if (mediaStoreId <= 0L) return
+        val photos = devicePhotosFlow.value
+        val match = photos.firstOrNull { it.id == mediaStoreId }
+        if (match != null) {
+            pendingDeepLinkMediaId = null
+            openLightbox(match, photos)
+        } else {
+            pendingDeepLinkMediaId = mediaStoreId
+        }
     }
 
     fun openLightbox(photo: PhotoItem, list: List<PhotoItem>) {
@@ -508,8 +566,5 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_GRID_COLUMNS = "grid_columns"
         private const val KEY_SHOW_TAG_BAR = "show_tag_bar"
-        private const val KEY_REMINDER_ENABLED = "reminder_enabled"
-        private const val KEY_REMINDER_FREQ = "reminder_freq"
-        private const val KEY_REMINDER_TIME = "reminder_time"
     }
 }

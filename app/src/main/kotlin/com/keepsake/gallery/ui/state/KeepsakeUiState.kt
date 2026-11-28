@@ -11,17 +11,14 @@ import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoExif
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.data.model.VibeCategory
+import com.keepsake.gallery.reminders.ReminderCadence
+import com.keepsake.gallery.reminders.ReminderPreferences
 
 enum class KeepsakeTab(val headerTitle: String) {
     GALLERY("GALLERY"),
     ALBUMS("ALBUMS"),
     SETTINGS("SETTINGS"),
     ALBUM_DETAIL("ALBUM"),
-}
-
-enum class ReminderFrequency(val label: String, val scheduleSummary: String) {
-    DAILY("Daily", "Every day at 9:00 AM"),
-    WEEKEND("Weekend", "Sat & Sun at 10:00 AM"),
 }
 
 enum class AlbumDetailKind {
@@ -59,8 +56,9 @@ data class KeepsakeUiState(
     val activeFilterTag: String = FILTER_ALL,
     val albumSearchQuery: String = "",
     val reminderEnabled: Boolean = true,
-    val reminderFrequency: ReminderFrequency = ReminderFrequency.DAILY,
-    val reminderTimeLabel: String = "9:00 AM",
+    val reminderCadence: ReminderCadence = ReminderCadence.DAILY,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
     val hasMediaPermission: Boolean = false,
     val isLoadingPhotos: Boolean = false,
     val allPhotos: List<PhotoItem> = emptyList(),
@@ -87,6 +85,9 @@ data class KeepsakeUiState(
             val meta = photoMetaById[photo.id]
             meta != null && (meta.updatedAt > 0L || meta.aiTags.isNotEmpty() || meta.vibeScore > 0f || meta.isVerifiedGoodVibe)
         }
+
+    val reminderTimeLabel: String
+        get() = ReminderPreferences.formatTimeLabel(reminderHour, reminderMinute)
 
     val suppressedPhotos: List<PhotoItem>
         get() = allPhotos.filter { photoMetaById[it.id]?.isSuppressed == true }

@@ -9,6 +9,8 @@ import com.keepsake.gallery.ai.VibeIndexingWorker
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.local.KeepsakeDatabase
+import com.keepsake.gallery.reminders.MemoryReminderWorker
+import com.keepsake.gallery.reminders.ReminderScheduler
 
 /**
  * Configures a shared Coil ImageLoader, lazy Room-backed KeepsakeRepository,
@@ -28,7 +30,9 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        MemoryReminderWorker.ensureNotificationChannel(this)
         VibeIndexingWorker.schedulePeriodic(this)
+        ReminderScheduler.scheduleNext(this, replaceExisting = false)
     }
 
     override fun newImageLoader(): ImageLoader {

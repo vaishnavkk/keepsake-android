@@ -1,5 +1,11 @@
 package com.keepsake.gallery.ui.screens
 
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +34,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HistoryEdu
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Restore
@@ -65,11 +72,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.keepsake.gallery.data.MediaStoreRepository
+import com.keepsake.gallery.reminders.ReminderCadence
 import com.keepsake.gallery.ui.state.KeepsakeUiState
-import com.keepsake.gallery.ui.state.ReminderFrequency
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 import com.keepsake.gallery.ui.theme.PlusJakartaSans
 import kotlin.math.roundToInt
@@ -87,14 +95,45 @@ fun SettingsScreen(
     onSetGridColumns: (Int) -> Unit,
     onSetShowTagFilterBar: (Boolean) -> Unit,
     onSetReminderEnabled: (Boolean) -> Unit,
-    onSelectReminderFrequency: (ReminderFrequency) -> Unit,
-    onCycleReminderTime: () -> Unit,
+    onSelectReminderCadence: (ReminderCadence) -> Unit,
+    onSetReminderTime: (Int, Int) -> Unit,
+    onSendTestReminder: () -> Unit,
+    onNotificationPermissionDenied: () -> Unit,
     onRestorePhoto: (Long) -> Unit,
     onScanNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val colors = KeepsakeThemeTokens.colors
     var showSuppressedSheet by remember { mutableStateOf(false) }
+    var sendTestAfterPermission by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val runTestNow = sendTestAfterPermission
+        sendTestAfterPermission = false
+        if (granted) {
+            onSetReminderEnabled(true)
+            if (runTestNow) {
+                onSendTestReminder()
+            }
+        } else {
+            onSetReminderEnabled(false)
+            onNotificationPermissionDenied()
+        }
+    }
+
+    fun hasNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -534,7 +573,16 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = uiState.reminderEnabled,
-                        onCheckedChange = onSetReminderEnabled,
+                        onCheckedChange = { wantEnabled ->
+                            if (wantEnabled && !hasNotificationPermission() &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            ) {
+                                sendTestAfterPermission = false
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onSetReminderEnabled(wantEnabled)
+                            }
+                        },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = colors.surfaceLowest,
                             checkedTrackColor = colors.primary,
@@ -554,8 +602,8 @@ fun SettingsScreen(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    ReminderFrequency.entries.forEach { freq ->
-                        val active = uiState.reminderFrequency == freq
+                    ReminderCadence.entries.forEach { cadence ->
+                        val active = uiState.reminderCadence == cadence
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -563,12 +611,12 @@ fun SettingsScreen(
                                 .clip(CircleShape)
                                 .background(if (active) colors.primary else Color.Transparent)
                                 .clickable(enabled = uiState.reminderEnabled) {
-                                    onSelectReminderFrequency(freq)
+                                    onSelectReminderCadence(cadence)
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "${freq.label} Memory",
+                                text = "${cadence.label} Memory",
                                 fontFamily = PlusJakartaSans,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 fontSize = 12.sp,
@@ -612,12 +660,20 @@ fun SettingsScreen(
                             .clip(CircleShape)
                             .background(colors.surfaceLowest)
                             .border(1.dp, colors.hairline, CircleShape)
-                            .clickable(enabled = uiState.reminderEnabled, onClick = onCycleReminderTime)
+                            .clickable(enabled = uiState.reminderEnabled) {
+                                TimePickerDialog(
+                                    context,
+                                    { _, hour, minute -> onSetReminderTime(hour, minute) },
+                                    uiState.reminderHour,
+                                    uiState.reminderMinute,
+                                    false,
+                                ).show()
+                            }
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val cadence = if (uiState.reminderFrequency == ReminderFrequency.DAILY) {
+                        val cadence = if (uiState.reminderCadence == ReminderCadence.DAILY) {
                             "Every day"
                         } else {
                             "Sat & Sun"
@@ -634,6 +690,72 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = colors.goldAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Instant Preview",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                color = colors.onSurface,
+                            )
+                            Text(
+                                text = "Dispatch a real Good Vibe notification now",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary)
+                            .clickable {
+                                if (!hasNotificationPermission() &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                ) {
+                                    sendTestAfterPermission = true
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSendTestReminder()
+                                }
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Send Test Reminder",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = colors.onPrimary,
                         )
                     }
                 }

@@ -206,8 +206,32 @@ class KeepsakeRepository(
         return nextFav
     }
 
+    /**
+     * Selects the best non-suppressed reminder photo honoring verified good vibes and the 14-day cooldown,
+     * and stamps [PhotoMetaEntity.lastRemindedAt] = [nowMillis] in Room.
+     */
+    suspend fun selectReminderPhoto(
+        nowMillis: Long = System.currentTimeMillis(),
+        availablePhotos: List<PhotoItem>? = null,
+    ): PhotoItem? {
+        val photos = availablePhotos ?: loadDevicePhotos()
+        if (photos.isEmpty()) return null
+
+        val metaById = photoMetaDao.getAllMetaOnce().associateBy { it.mediaStoreId }
+        val selected = selectBestReminderCandidate(photos, metaById, nowMillis) ?: return null
+
+        val existing = metaById[selected.id]
+        photoMetaDao.upsertMeta(
+            (existing ?: PhotoMetaEntity(mediaStoreId = selected.id)).copy(
+                lastRemindedAt = nowMillis,
+            )
+        )
+        return selected
+    }
+
     companion object {
         val PRESET_TAGS = listOf("Happy", "Friends", "Landscape", "Solo", "Abstract")
+        const val REMINDER_COOLDOWN_MS = 14L * 24L * 60L * 60L * 1000L
 
         fun parseTags(csv: String?): List<String> {
             if (csv.isNullOrBlank()) return emptyList()
@@ -293,6 +317,31 @@ class KeepsakeRepository(
 
             // Graceful fallback while scanning hasn't completed yet
             return eligible.lastOrNull()?.takeIf { eligible.size > 4 } ?: eligible.firstOrNull()
+        }
+
+        fun selectBestReminderCandidate(
+            photos: List<PhotoItem>,
+            metaById: Map<Long, PhotoMetaEntity>,
+            nowMillis: Long,
+        ): PhotoItem? {
+            val eligible = photos.filter { metaById[it.id]?.isSuppressed != true }
+            if (eligible.isEmpty()) return null
+
+            val verifiedPool = eligible.filter { metaById[it.id]?.isVerifiedGoodVibe == true }
+            val priorityPool = if (verifiedPool.isNotEmpty()) verifiedPool else eligible
+
+            val outsideCooldown = priorityPool.filter { photo ->
+                val last = metaById[photo.id]?.lastRemindedAt ?: 0L
+                last == 0L || (nowMillis - last) >= REMINDER_COOLDOWN_MS
+            }
+            val candidatePool = if (outsideCooldown.isNotEmpty()) outsideCooldown else priorityPool
+
+            return candidatePool.minWithOrNull(
+                compareBy<PhotoItem>(
+                    { metaById[it.id]?.lastRemindedAt ?: 0L },
+                    { -(metaById[it.id]?.vibeScore ?: 0f) },
+                )
+            )
         }
     }
 }

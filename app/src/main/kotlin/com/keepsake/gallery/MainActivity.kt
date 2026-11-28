@@ -37,6 +37,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +53,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.keepsake.gallery.reminders.MemoryReminderWorker
 import com.keepsake.gallery.ui.components.ElasticPullArchiveContainer
 import com.keepsake.gallery.ui.components.FloatingPillNavBar
 import com.keepsake.gallery.ui.components.KeepsakeTopBar
@@ -69,12 +72,24 @@ import com.keepsake.gallery.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+
+    private var pendingReminderMediaId by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractReminderDeepLink(intent)
         enableEdgeToEdge()
         setContent {
             val viewModel: KeepsakeViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(pendingReminderMediaId) {
+                val targetId = pendingReminderMediaId
+                if (targetId != null && targetId > 0L) {
+                    viewModel.openPhotoFromReminderIntent(targetId)
+                    pendingReminderMediaId = null
+                }
+            }
 
             val effectiveDarkBars = uiState.isDarkTheme || uiState.lightboxSession != null
             LaunchedEffect(effectiveDarkBars) {
@@ -101,6 +116,23 @@ class MainActivity : ComponentActivity() {
             KeepsakeTheme(darkTheme = uiState.isDarkTheme) {
                 KeepsakeRoot(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractReminderDeepLink(intent)
+    }
+
+    private fun extractReminderDeepLink(intent: Intent?) {
+        if (intent == null) return
+        if (intent.hasExtra(MemoryReminderWorker.EXTRA_REMINDER_MEDIA_STORE_ID)) {
+            val id = intent.getLongExtra(MemoryReminderWorker.EXTRA_REMINDER_MEDIA_STORE_ID, -1L)
+            if (id > 0L) {
+                pendingReminderMediaId = id
+            }
+            intent.removeExtra(MemoryReminderWorker.EXTRA_REMINDER_MEDIA_STORE_ID)
         }
     }
 }
@@ -256,8 +288,12 @@ private fun KeepsakeRoot(
                     onSetGridColumns = viewModel::setGridColumns,
                     onSetShowTagFilterBar = viewModel::setShowTagFilterBar,
                     onSetReminderEnabled = viewModel::setReminderEnabled,
-                    onSelectReminderFrequency = viewModel::setReminderFrequency,
-                    onCycleReminderTime = viewModel::cycleReminderTime,
+                    onSelectReminderCadence = viewModel::setReminderCadence,
+                    onSetReminderTime = viewModel::setReminderTime,
+                    onSendTestReminder = viewModel::sendTestReminder,
+                    onNotificationPermissionDenied = {
+                        viewModel.showToast("Allow notifications in Android settings for memory reminders")
+                    },
                     onRestorePhoto = viewModel::restorePhoto,
                     onScanNow = viewModel::triggerAiScanNow,
                 )
