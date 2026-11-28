@@ -77,6 +77,11 @@ dependencies {
   testImplementation(libs.androidx.room.testing)
   androidTestImplementation(libs.androidx.room.testing)
 
+  // WorkManager & On-Device ML Kit
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.mlkit.face.detection)
+  implementation(libs.mlkit.image.labeling)
+
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests

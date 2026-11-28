@@ -168,6 +168,32 @@ class KeepsakeRepository(
         }
     }
 
+    suspend fun getAllPhotoMetaOnce(): List<PhotoMetaEntity> =
+        photoMetaDao.getAllMetaOnce()
+
+    /**
+     * Persists Stage 1/2 AI results without overwriting user curation choices
+     * (userTags, isFavorite, isSuppressed, lastRemindedAt).
+     */
+    suspend fun saveAiClassification(
+        mediaStoreId: Long,
+        aiTags: List<String>,
+        vibeScore: Float,
+        isVerifiedGoodVibe: Boolean,
+    ) {
+        val now = System.currentTimeMillis()
+        val current = photoMetaDao.getMeta(mediaStoreId)
+        val isSuppressed = current?.isSuppressed == true
+        val safeVerified = if (isSuppressed) false else isVerifiedGoodVibe
+        val nextMeta = (current ?: PhotoMetaEntity(mediaStoreId = mediaStoreId)).copy(
+            aiTags = formatTags(aiTags),
+            vibeScore = vibeScore,
+            isVerifiedGoodVibe = safeVerified,
+            updatedAt = now,
+        )
+        photoMetaDao.upsertMeta(nextMeta)
+    }
+
     suspend fun toggleFavorite(mediaStoreId: Long): Boolean {
         val now = System.currentTimeMillis()
         val current = photoMetaDao.getMeta(mediaStoreId)
@@ -251,11 +277,21 @@ class KeepsakeRepository(
                 metaById[photo.id]?.isSuppressed != true
             }
             if (eligible.isEmpty()) return null
-            val goodVibeCandidate = eligible.firstOrNull { photo ->
+
+            // Prioritize AI-verified good vibes (excluding suppressed), ranked by highest vibeScore
+            val verifiedGoodVibe = eligible
+                .filter { metaById[it.id]?.isVerifiedGoodVibe == true }
+                .maxByOrNull { metaById[it.id]?.vibeScore ?: 0f }
+            if (verifiedGoodVibe != null) return verifiedGoodVibe
+
+            // Secondary priority: user-tagged Happy / Good Vibes
+            val userHappyCandidate = eligible.firstOrNull { photo ->
                 val meta = metaById[photo.id]
                 meta != null && matchesVibeCollection(VibeCategory.HAPPY, meta)
             }
-            if (goodVibeCandidate != null) return goodVibeCandidate
+            if (userHappyCandidate != null) return userHappyCandidate
+
+            // Graceful fallback while scanning hasn't completed yet
             return eligible.lastOrNull()?.takeIf { eligible.size > 4 } ?: eligible.firstOrNull()
         }
     }

@@ -75,9 +75,18 @@ data class KeepsakeUiState(
     val exifCache: Map<Long, PhotoExif> = emptyMap(),
     val toastMessage: String? = null,
     val undoSuppressPhotoId: Long? = null,
+    val isAiScanning: Boolean = false,
+    val aiScanProcessed: Int = 0,
+    val aiScanTotal: Int = 0,
 ) {
     val suppressedCount: Int
         get() = photoMetaById.values.count { it.isSuppressed }
+
+    val analyzedPhotosCount: Int
+        get() = allPhotos.count { photo ->
+            val meta = photoMetaById[photo.id]
+            meta != null && (meta.updatedAt > 0L || meta.aiTags.isNotEmpty() || meta.vibeScore > 0f || meta.isVerifiedGoodVibe)
+        }
 
     val suppressedPhotos: List<PhotoItem>
         get() = allPhotos.filter { photoMetaById[it.id]?.isSuppressed == true }

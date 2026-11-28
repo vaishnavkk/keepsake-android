@@ -12,6 +12,9 @@ interface PhotoMetaDao {
     @Query("SELECT * FROM photo_meta")
     fun observeAllMeta(): Flow<List<PhotoMetaEntity>>
 
+    @Query("SELECT * FROM photo_meta")
+    suspend fun getAllMetaOnce(): List<PhotoMetaEntity>
+
     @Query("SELECT * FROM photo_meta WHERE isSuppressed = 1 ORDER BY updatedAt DESC")
     fun observeSuppressedMeta(): Flow<List<PhotoMetaEntity>>
 

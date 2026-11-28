@@ -5,12 +5,14 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.keepsake.gallery.ai.VibeIndexingWorker
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.local.KeepsakeDatabase
 
 /**
- * Configures a shared Coil ImageLoader and lazy Room-backed KeepsakeRepository.
+ * Configures a shared Coil ImageLoader, lazy Room-backed KeepsakeRepository,
+ * and periodic battery-safe on-device AI curation.
  */
 class KeepsakeApplication : Application(), ImageLoaderFactory {
 
@@ -22,6 +24,11 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
             photoMetaDao = database.photoMetaDao(),
             customAlbumDao = database.customAlbumDao(),
         )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        VibeIndexingWorker.schedulePeriodic(this)
     }
 
     override fun newImageLoader(): ImageLoader {

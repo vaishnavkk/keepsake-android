@@ -113,6 +113,56 @@ class KeepsakeRepositoryTest {
         assertFalse(photoMetaDao.getMeta(77L)?.isFavorite == true)
     }
 
+    @Test
+    fun aiClassification_preservesUserChoicesAndPrioritizesVerifiedGoodVibe() = runTest {
+        val photos = listOf(samplePhoto(10L), samplePhoto(20L), samplePhoto(30L))
+
+        // User already favorited & tagged photo 10 and suppressed photo 30
+        repository.toggleFavorite(10L)
+        repository.addUserTag(10L, "Kyoto")
+        repository.setSuppressed(30L, suppressed = true)
+
+        // Run AI classification on photo 10 (happy solo) and photo 20 (higher vibeScore)
+        repository.saveAiClassification(
+            mediaStoreId = 10L,
+            aiTags = listOf("Solo", "Happy"),
+            vibeScore = 0.72f,
+            isVerifiedGoodVibe = true,
+        )
+        repository.saveAiClassification(
+            mediaStoreId = 20L,
+            aiTags = listOf("Friends", "Happy"),
+            vibeScore = 0.91f,
+            isVerifiedGoodVibe = true,
+        )
+        // Even if AI thinks photo 30 is happy, suppressed must force isVerifiedGoodVibe = false
+        repository.saveAiClassification(
+            mediaStoreId = 30L,
+            aiTags = listOf("Friends", "Happy"),
+            vibeScore = 0.99f,
+            isVerifiedGoodVibe = true,
+        )
+
+        val meta10 = photoMetaDao.getMeta(10L)!!
+        assertTrue(meta10.isFavorite)
+        assertEquals(listOf("Kyoto"), KeepsakeRepository.parseTags(meta10.userTags))
+        assertEquals(listOf("Solo", "Happy"), KeepsakeRepository.parseTags(meta10.aiTags))
+        assertTrue(meta10.isVerifiedGoodVibe)
+
+        val meta30 = photoMetaDao.getMeta(30L)!!
+        assertTrue(meta30.isSuppressed)
+        assertFalse(meta30.isVerifiedGoodVibe)
+
+        val metaById = repository.allPhotoMeta.first().associateBy { it.mediaStoreId }
+        // Effective tags include both user + AI tags
+        assertEquals(listOf("Kyoto", "Solo", "Happy"), KeepsakeRepository.effectiveTags(meta10))
+        // Suppressed photo 30 is excluded from Happy / Good Vibes despite AI Happy tag
+        assertFalse(KeepsakeRepository.matchesVibeCollection(VibeCategory.HAPPY, meta30))
+        assertTrue(KeepsakeRepository.matchesVibeCollection(VibeCategory.FRIENDS, metaById[20L]))
+        // Memory Echo prioritizes highest-vibeScore verified non-suppressed photo (20L)
+        assertEquals(20L, KeepsakeRepository.selectMemoryEchoPhoto(photos, metaById)?.id)
+    }
+
     private fun samplePhoto(id: Long) = PhotoItem(
         id = id,
         uriString = "content://media/external/images/media/$id",
@@ -141,6 +191,9 @@ private class InMemoryPhotoMetaDao : PhotoMetaDao {
 
     override suspend fun getMeta(mediaStoreId: Long): PhotoMetaEntity? =
         rows.value[mediaStoreId]
+
+    override suspend fun getAllMetaOnce(): List<PhotoMetaEntity> =
+        rows.value.values.toList()
 
     override suspend fun upsertMeta(meta: PhotoMetaEntity) {
         rows.value = rows.value + (meta.mediaStoreId to meta)

@@ -4,7 +4,10 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.keepsake.gallery.KeepsakeApplication
+import com.keepsake.gallery.ai.VibeIndexingWorker
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.local.AlbumPhotoCrossRef
 import com.keepsake.gallery.data.local.CustomAlbumEntity
@@ -98,6 +101,29 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             }
+        }
+
+        viewModelScope.launch {
+            var wasRunning = false
+            WorkManager.getInstance(application)
+                .getWorkInfosForUniqueWorkFlow(VibeIndexingWorker.IMMEDIATE_WORK_NAME)
+                .collect { infos ->
+                    val info = infos.firstOrNull()
+                    val running = info?.state == WorkInfo.State.RUNNING || info?.state == WorkInfo.State.ENQUEUED
+                    val processed = info?.progress?.getInt(VibeIndexingWorker.KEY_PROCESSED, 0) ?: 0
+                    val total = info?.progress?.getInt(VibeIndexingWorker.KEY_TOTAL, 0) ?: 0
+                    _uiState.update {
+                        it.copy(
+                            isAiScanning = running,
+                            aiScanProcessed = if (running) processed else 0,
+                            aiScanTotal = if (running) total else 0,
+                        )
+                    }
+                    if (wasRunning && info?.state == WorkInfo.State.SUCCEEDED) {
+                        showToast("On-device AI curation updated")
+                    }
+                    wasRunning = running
+                }
         }
     }
 
@@ -459,6 +485,22 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                 toastMessage = null,
             )
         }
+    }
+
+    fun triggerAiScanNow() {
+        if (_uiState.value.isAiScanning) return
+        if (!_uiState.value.hasMediaPermission) {
+            showToast("Grant photo access to scan memories")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isAiScanning = true,
+                aiScanProcessed = 0,
+                aiScanTotal = it.allPhotos.size,
+            )
+        }
+        VibeIndexingWorker.enqueueImmediateScan(getApplication())
     }
 
     companion object {

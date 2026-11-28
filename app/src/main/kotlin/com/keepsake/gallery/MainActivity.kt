@@ -259,6 +259,7 @@ private fun KeepsakeRoot(
                     onSelectReminderFrequency = viewModel::setReminderFrequency,
                     onCycleReminderTime = viewModel::cycleReminderTime,
                     onRestorePhoto = viewModel::restorePhoto,
+                    onScanNow = viewModel::triggerAiScanNow,
                 )
             }
         }

@@ -1,0 +1,134 @@
+package com.keepsake.gallery
+
+import com.keepsake.gallery.ai.DetectedLabel
+import com.keepsake.gallery.ai.VibeClassifier
+import com.keepsake.gallery.ai.VibeSignals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VibeClassifierTest {
+
+    @Test
+    fun smilingSoloPhoto_passesCrossVerificationAsVerifiedGoodVibe() {
+        val result = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.88f,
+                labels = listOf(DetectedLabel("Smile", 0.78f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 132.0,
+                isSuppressed = false,
+            )
+        )
+
+        assertTrue(result.isVerifiedGoodVibe)
+        assertTrue(result.vibeScore >= VibeClassifier.VERIFIED_VIBE_THRESHOLD)
+        assertTrue("Solo" in result.aiTags)
+        assertTrue("Happy" in result.aiTags)
+        assertNull(result.disqualificationReason)
+    }
+
+    @Test
+    fun smilingFriendsInBeachScene_addsFriendsLandscapeHappy() {
+        val result = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 3,
+                maxSmilingProbability = 0.91f,
+                labels = listOf(
+                    DetectedLabel("Beach", 0.85f),
+                    DetectedLabel("Sunset", 0.74f),
+                ),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 148.0,
+            )
+        )
+
+        assertTrue(result.isVerifiedGoodVibe)
+        assertTrue("Friends" in result.aiTags)
+        assertTrue("Landscape" in result.aiTags)
+        assertTrue("Happy" in result.aiTags)
+    }
+
+    @Test
+    fun screenshotFolderOrReceiptLabel_isDisqualifiedEvenWithSmile() {
+        val screenshotByFolder = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.95f,
+                labels = emptyList(),
+                relativePathOrBucket = "Pictures/Screenshots/",
+                averageLuminance = 160.0,
+            )
+        )
+        assertFalse(screenshotByFolder.isVerifiedGoodVibe)
+        assertNotNull(screenshotByFolder.disqualificationReason)
+
+        val receiptByLabel = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.92f,
+                labels = listOf(
+                    DetectedLabel("Receipt", 0.79f),
+                    DetectedLabel("Document", 0.70f),
+                ),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 180.0,
+            )
+        )
+        assertFalse(receiptByLabel.isVerifiedGoodVibe)
+        assertNotNull(receiptByLabel.disqualificationReason)
+
+        val whatsappDocs = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 2,
+                maxSmilingProbability = 0.85f,
+                labels = listOf(DetectedLabel("Vacation", 0.82f)),
+                relativePathOrBucket = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents/",
+                averageLuminance = 140.0,
+            )
+        )
+        assertFalse(whatsappDocs.isVerifiedGoodVibe)
+        assertEquals("Non-memory folder (whatsapp documents)", whatsappDocs.disqualificationReason)
+    }
+
+    @Test
+    fun suppressedOrExtremeLuminancePhoto_cannotBeVerifiedGoodVibe() {
+        val suppressed = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 2,
+                maxSmilingProbability = 0.94f,
+                labels = listOf(DetectedLabel("Celebration", 0.90f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 135.0,
+                isSuppressed = true,
+            )
+        )
+        assertFalse(suppressed.isVerifiedGoodVibe)
+
+        val pitchDark = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.90f,
+                labels = emptyList(),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 9.0,
+            )
+        )
+        assertFalse(pitchDark.isVerifiedGoodVibe)
+
+        val blownOut = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.90f,
+                labels = emptyList(),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 251.0,
+            )
+        )
+        assertFalse(blownOut.isVerifiedGoodVibe)
+    }
+}

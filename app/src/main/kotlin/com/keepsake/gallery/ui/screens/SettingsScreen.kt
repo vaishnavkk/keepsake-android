@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -88,6 +90,7 @@ fun SettingsScreen(
     onSelectReminderFrequency: (ReminderFrequency) -> Unit,
     onCycleReminderTime: () -> Unit,
     onRestorePhoto: (Long) -> Unit,
+    onScanNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
@@ -399,6 +402,102 @@ fun SettingsScreen(
                             color = colors.onSurface,
                         )
                     }
+                }
+            }
+        }
+
+        // Section 3.5: On-Device AI Curation (WorkManager + ML Kit)
+        item(key = "prefs_ai_curation") {
+            val totalPhotos = uiState.allPhotos.size
+            val analyzedPhotos = uiState.analyzedPhotosCount.coerceAtMost(totalPhotos)
+            val progressFraction = if (totalPhotos > 0) {
+                (analyzedPhotos.toFloat() / totalPhotos.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            SettingsCard {
+                SectionCardHeader(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "On-Device AI Curation",
+                    badge = "LOCAL ML",
+                    accentBadge = true,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = if (uiState.isAiScanning) {
+                                if (uiState.aiScanTotal > 0) {
+                                    "Analyzing ${uiState.aiScanProcessed} / ${uiState.aiScanTotal} photos..."
+                                } else {
+                                    "Analyzing photos on device..."
+                                }
+                            } else {
+                                "$analyzedPhotos / $totalPhotos photos analyzed"
+                            },
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Private on-device face & scene cross-verification",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(if (uiState.isAiScanning) colors.surfaceHighest else colors.primary)
+                            .border(
+                                width = 1.dp,
+                                color = if (uiState.isAiScanning) colors.hairline else colors.primary,
+                                shape = CircleShape,
+                            )
+                            .clickable(enabled = !uiState.isAiScanning, onClick = onScanNow)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (uiState.isAiScanning) "Scanning" else "Scan Now",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = if (uiState.isAiScanning) colors.onSurfaceVariant else colors.onPrimary,
+                        )
+                    }
+                }
+
+                if (uiState.isAiScanning && uiState.aiScanTotal > 0) {
+                    val scanProgress = (uiState.aiScanProcessed.toFloat() / uiState.aiScanTotal.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { scanProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = colors.goldAccent,
+                        trackColor = colors.surfaceLow,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = colors.goldAccent,
+                        trackColor = colors.surfaceLow,
+                    )
                 }
             }
         }
