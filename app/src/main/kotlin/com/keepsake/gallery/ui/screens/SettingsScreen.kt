@@ -1,0 +1,728 @@
+package com.keepsake.gallery.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.HistoryEdu
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.keepsake.gallery.ui.state.KeepsakeUiState
+import com.keepsake.gallery.ui.state.ReminderFrequency
+import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
+import com.keepsake.gallery.ui.theme.PlusJakartaSans
+import kotlin.math.roundToInt
+
+/**
+ * Clean Preferences screen (no filter icon in header, no pull indicator).
+ */
+@Composable
+fun SettingsScreen(
+    uiState: KeepsakeUiState,
+    topContentPadding: Dp,
+    bottomContentPadding: Dp,
+    onSelectTheme: (Boolean) -> Unit,
+    onSetGridColumns: (Int) -> Unit,
+    onSetShowTagFilterBar: (Boolean) -> Unit,
+    onSetReminderEnabled: (Boolean) -> Unit,
+    onSelectReminderFrequency: (ReminderFrequency) -> Unit,
+    onCycleReminderTime: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = KeepsakeThemeTokens.colors
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = topContentPadding + 12.dp,
+            bottom = bottomContentPadding,
+            start = 16.dp,
+            end = 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Clean Preferences Header (no filter/tune icon, no pull indicator)
+        item(key = "prefs_header") {
+            Column {
+                Text(
+                    text = "Preferences",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.02).em,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "Display, Curation & Storage",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Section 1: Canvas Tone (Off-White / Matte Dark)
+        item(key = "prefs_theme") {
+            SettingsCard {
+                SectionCardHeader(
+                    icon = Icons.Outlined.Palette,
+                    title = "Canvas Tone",
+                    badge = "DISPLAY",
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ThemeOptionCard(
+                        title = "Off-White",
+                        subtitle = "Natural Gallery",
+                        swatchColor = Color(0xFFFAF9F6),
+                        swatchBorder = Color(0xFFE3E2DF),
+                        checkmarkTint = Color(0xFF171818),
+                        selected = !uiState.isDarkTheme,
+                        inactiveBadge = "LIGHT",
+                        onClick = { onSelectTheme(false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeOptionCard(
+                        title = "Matte Dark",
+                        subtitle = "Deep Contrast",
+                        swatchColor = Color(0xFF141414),
+                        swatchBorder = Color(0xFF3A3A3C),
+                        checkmarkTint = Color.White,
+                        selected = uiState.isDarkTheme,
+                        inactiveBadge = "MATTE",
+                        onClick = { onSelectTheme(true) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Section 2: 3–10 Column Grid Density with Live Preview
+        item(key = "prefs_density") {
+            val cols = uiState.gridColumns
+            SettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GridView,
+                            contentDescription = null,
+                            tint = colors.secondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Text(
+                            text = "Grid Density",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 16.sp,
+                            color = colors.onSurface,
+                        )
+                    }
+                    Text(
+                        text = "$cols Columns",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        color = colors.secondary,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingsStepperButton(
+                        icon = Icons.Outlined.Remove,
+                        enabled = cols > 3,
+                        onClick = { onSetGridColumns(cols - 1) },
+                    )
+                    Slider(
+                        value = cols.toFloat(),
+                        onValueChange = { onSetGridColumns(it.roundToInt()) },
+                        valueRange = 3f..10f,
+                        steps = 6,
+                        colors = SliderDefaults.colors(
+                            thumbColor = colors.primary,
+                            activeTrackColor = colors.primary,
+                            inactiveTrackColor = colors.surfaceHighest,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    SettingsStepperButton(
+                        icon = Icons.Outlined.Add,
+                        enabled = cols < 10,
+                        onClick = { onSetGridColumns(cols + 1) },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainer)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(3, 4, 6, 8, 10).forEach { preset ->
+                        val active = cols == preset
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(if (active) colors.primary else Color.Transparent)
+                                .clickable { onSetGridColumns(preset) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "$preset-Col",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 11.sp,
+                                color = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // Live Arrangement Preview
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "ARRANGEMENT PREVIEW",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.08.em,
+                            color = colors.onSurfaceVariant,
+                        )
+                        Text(
+                            text = densityLabel(cols),
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            color = colors.secondary,
+                        )
+                    }
+
+                    LiveDensityPreviewGrid(
+                        cols = cols,
+                        uiState = uiState,
+                    )
+                }
+            }
+        }
+
+        // Section 3: Gallery Filter Bar Toggle
+        item(key = "prefs_tags") {
+            SettingsCard {
+                SectionCardHeader(
+                    icon = Icons.Outlined.Sell,
+                    title = "Gallery Chrome",
+                    badge = "OPTIONAL",
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Show Tag Filter Bar",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Display quick category pills at the top of Gallery",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.showTagFilterBar,
+                        onCheckedChange = onSetShowTagFilterBar,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.surfaceLowest,
+                            checkedTrackColor = colors.primary,
+                            uncheckedThumbColor = colors.surfaceLowest,
+                            uncheckedTrackColor = colors.surfaceHighest,
+                            uncheckedBorderColor = colors.hairline,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Section 4: Daily / Weekend Memory Reminder Toggle UI
+        item(key = "prefs_reminder") {
+            SettingsCard {
+                SectionCardHeader(
+                    icon = Icons.Outlined.HistoryEdu,
+                    title = "Memory Recollection",
+                    badge = "CURATION",
+                    accentBadge = true,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Daily / Weekend Memory",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Gentle archival reminder to revisit past captures",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.reminderEnabled,
+                        onCheckedChange = onSetReminderEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.surfaceLowest,
+                            checkedTrackColor = colors.primary,
+                            uncheckedThumbColor = colors.surfaceLowest,
+                            uncheckedTrackColor = colors.surfaceHighest,
+                            uncheckedBorderColor = colors.hairline,
+                        ),
+                    )
+                }
+
+                // Daily / Weekend Segmented Pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (uiState.reminderEnabled) 1f else 0.5f)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainer)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ReminderFrequency.entries.forEach { freq ->
+                        val active = uiState.reminderFrequency == freq
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .background(if (active) colors.primary else Color.Transparent)
+                                .clickable(enabled = uiState.reminderEnabled) {
+                                    onSelectReminderFrequency(freq)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${freq.label} Memory",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (uiState.reminderEnabled) 1f else 0.5f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Delivery Time",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 13.sp,
+                            color = colors.onSurface,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceLowest)
+                            .border(1.dp, colors.hairline, CircleShape)
+                            .clickable(enabled = uiState.reminderEnabled, onClick = onCycleReminderTime)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val cadence = if (uiState.reminderFrequency == ReminderFrequency.DAILY) {
+                            "Every day"
+                        } else {
+                            "Sat & Sun"
+                        }
+                        Text(
+                            text = "$cadence at ${uiState.reminderTimeLabel}",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = colors.onSurface,
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "prefs_footer") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "KEEPSAKE V1.0 · MILESTONE 1",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.1.em,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "Curated with Care for Timeless Archiving",
+                    fontFamily = PlusJakartaSans,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    content: @Composable () -> Unit,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceLowest)
+            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SectionCardHeader(
+    icon: ImageVector,
+    title: String,
+    badge: String,
+    accentBadge: Boolean = false,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.secondary,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = title,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                color = colors.onSurface,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (accentBadge) colors.secondaryFixed else colors.surfaceContainer)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = badge,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                letterSpacing = 0.08.em,
+                color = if (accentBadge) colors.onSecondaryFixed else colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeOptionCard(
+    title: String,
+    subtitle: String,
+    swatchColor: Color,
+    swatchBorder: Color,
+    checkmarkTint: Color,
+    selected: Boolean,
+    inactiveBadge: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    Column(
+        modifier = modifier
+            .alpha(if (selected) 1f else 0.78f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.surfaceLow else colors.surfaceContainer)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) colors.onSurface else colors.hairline,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(swatchColor)
+                    .border(1.dp, swatchBorder, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = checkmarkTint,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = if (selected) "ACTIVE" else inactiveBadge,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.08.em,
+                color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = title,
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            color = colors.onSurface,
+        )
+        Text(
+            text = subtitle,
+            fontFamily = PlusJakartaSans,
+            fontSize = 11.sp,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SettingsStepperButton(
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .clip(CircleShape)
+            .background(colors.surfaceContainer)
+            .border(1.dp, colors.hairline, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.onSurface,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun LiveDensityPreviewGrid(
+    cols: Int,
+    uiState: KeepsakeUiState,
+) {
+    val colors = KeepsakeThemeTokens.colors
+    val context = LocalContext.current
+    val bwFilter = remember {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        repeat(2) { rowIdx ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                repeat(cols) { colIdx ->
+                    val index = rowIdx * cols + colIdx
+                    val photo = uiState.allPhotos.getOrNull(index % uiState.allPhotos.size.coerceAtLeast(1))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(colors.surfaceHighest),
+                    ) {
+                        if (photo != null) {
+                            val req = remember(photo.id) {
+                                ImageRequest.Builder(context)
+                                    .data(photo.uri)
+                                    .size(128)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = bwFilter,
+                                alpha = 0.78f,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
