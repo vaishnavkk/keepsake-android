@@ -144,13 +144,45 @@ class VibeClassifier : AutoCloseable {
             "screenshot",
             "text",
             "document",
+            "note",
             "receipt",
             "paper",
             "diagram",
             "whiteboard",
+            "blackboard",
+            "poster",
+            "plant",
+            "houseplant",
+            "book",
             "handwriting",
             "menu",
             "font",
+        )
+
+        private val PEOPLE_KEYWORDS = listOf(
+            "person",
+            "people",
+            "human",
+            "face",
+            "portrait",
+            "selfie",
+            "crowd",
+            "family",
+            "child",
+            "baby",
+        )
+
+        private val ANIMAL_KEYWORDS = listOf(
+            "animal",
+            "dog",
+            "cat",
+            "pet",
+            "bird",
+            "wildlife",
+            "puppy",
+            "kitten",
+            "horse",
+            "fish",
         )
 
         private val LANDSCAPE_KEYWORDS = listOf(
@@ -216,8 +248,10 @@ class VibeClassifier : AutoCloseable {
             // Stage 1A: Face Detection signals
             if (signals.faceCount == 1) {
                 tags.add("Solo")
+                tags.add("People")
             } else if (signals.faceCount >= 2) {
                 tags.add("Friends")
+                tags.add("People")
             }
 
             if (signals.maxSmilingProbability >= MIN_SMILE_PROBABILITY) {
@@ -233,6 +267,14 @@ class VibeClassifier : AutoCloseable {
             val confidentLabels = signals.labels.filter { it.confidence >= MIN_LABEL_CONFIDENCE }
             for (label in confidentLabels) {
                 val lower = label.text.lowercase(Locale.US)
+                if (PEOPLE_KEYWORDS.any { lower.contains(it) }) {
+                    tags.add("People")
+                    vibeScore = max(vibeScore, min(0.64f, label.confidence * 0.72f))
+                }
+                if (ANIMAL_KEYWORDS.any { lower.contains(it) }) {
+                    tags.add("Animals")
+                    vibeScore = max(vibeScore, min(0.70f, label.confidence * 0.78f))
+                }
                 if (LANDSCAPE_KEYWORDS.any { lower.contains(it) }) {
                     tags.add("Landscape")
                     vibeScore = max(vibeScore, min(0.62f, label.confidence * 0.7f))

@@ -53,6 +53,7 @@ data class KeepsakeUiState(
     val gridColumns: Int = 3,
     val quickDensityOpen: Boolean = false,
     val showTagFilterBar: Boolean = true,
+    val memoriesOnlyEnabled: Boolean = true,
     val activeFilterTag: String = FILTER_ALL,
     val albumSearchQuery: String = "",
     val reminderEnabled: Boolean = true,
@@ -123,7 +124,13 @@ data class KeepsakeUiState(
 
     val filteredGalleryPhotos: List<PhotoItem>
         get() {
-            if (activeFilterTag.equals(FILTER_ALL, ignoreCase = true)) return allPhotos
+            if (activeFilterTag.equals(FILTER_ALL, ignoreCase = true)) {
+                return if (memoriesOnlyEnabled) {
+                    allPhotos.filter { KeepsakeRepository.isMemoryFrontPageEligible(photoMetaById[it.id]) }
+                } else {
+                    allPhotos
+                }
+            }
             if (activeFilterTag.equals(VibeCategory.HAPPY.displayName, ignoreCase = true)) {
                 return photosForVibe(VibeCategory.HAPPY)
             }
@@ -134,7 +141,13 @@ data class KeepsakeUiState(
         }
 
     fun countForFilter(tag: String): Int {
-        if (tag.equals(FILTER_ALL, ignoreCase = true)) return allPhotos.size
+        if (tag.equals(FILTER_ALL, ignoreCase = true)) {
+            return if (memoriesOnlyEnabled) {
+                allPhotos.count { KeepsakeRepository.isMemoryFrontPageEligible(photoMetaById[it.id]) }
+            } else {
+                allPhotos.size
+            }
+        }
         if (tag.equals(VibeCategory.HAPPY.displayName, ignoreCase = true)) {
             return photosForVibe(VibeCategory.HAPPY).size
         }
@@ -180,6 +193,9 @@ data class KeepsakeUiState(
 
     val memoryEchoPhoto: PhotoItem?
         get() = KeepsakeRepository.selectMemoryEchoPhoto(allPhotos, photoMetaById)
+
+    val memoryEchoPool: List<PhotoItem>
+        get() = KeepsakeRepository.selectMemoryEchoPool(allPhotos, photoMetaById)
 
     companion object {
         const val FILTER_ALL = "All"

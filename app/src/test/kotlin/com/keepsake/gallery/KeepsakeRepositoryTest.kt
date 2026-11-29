@@ -230,6 +230,9 @@ private class InMemoryPhotoMetaDao : PhotoMetaDao {
     override suspend fun getAllMetaOnce(): List<PhotoMetaEntity> =
         rows.value.values.toList()
 
+    override suspend fun getIndexedMediaStoreIds(): List<Long> =
+        rows.value.values.filter { it.updatedAt > 0L }.map { it.mediaStoreId }
+
     override suspend fun upsertMeta(meta: PhotoMetaEntity) {
         rows.value = rows.value + (meta.mediaStoreId to meta)
     }

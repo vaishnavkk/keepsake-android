@@ -46,11 +46,15 @@ class KeepsakeUiStateTest {
             2L to PhotoMetaEntity(mediaStoreId = 2L, userTags = "Happy", isSuppressed = true),
             3L to PhotoMetaEntity(mediaStoreId = 3L, userTags = "Sunset,Landscape"),
         )
-        val allState = KeepsakeUiState(
+        val memoriesState = KeepsakeUiState(
             allPhotos = photos,
             photoMetaById = metaMap,
             activeFilterTag = KeepsakeUiState.FILTER_ALL,
+            memoriesOnlyEnabled = true,
         )
+        assertEquals(listOf(1L, 3L), memoriesState.filteredGalleryPhotos.map { it.id })
+
+        val allState = memoriesState.copy(memoriesOnlyEnabled = false)
         assertEquals(3, allState.filteredGalleryPhotos.size)
 
         val happyState = allState.copy(activeFilterTag = "Happy")

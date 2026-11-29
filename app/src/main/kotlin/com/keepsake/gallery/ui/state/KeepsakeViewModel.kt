@@ -46,6 +46,7 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
             isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
             gridColumns = prefs.getInt(KEY_GRID_COLUMNS, 3).coerceIn(3, 10),
             showTagFilterBar = prefs.getBoolean(KEY_SHOW_TAG_BAR, true),
+            memoriesOnlyEnabled = prefs.getBoolean(KEY_MEMORIES_ONLY, true),
             reminderEnabled = initialReminder.remindersEnabled,
             reminderCadence = initialReminder.reminderCadence,
             reminderHour = initialReminder.reminderHour,
@@ -249,6 +250,12 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     fun setShowTagFilterBar(show: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_TAG_BAR, show).apply()
         _uiState.update { it.copy(showTagFilterBar = show) }
+    }
+
+    fun toggleMemoriesOnly() {
+        val next = !_uiState.value.memoriesOnlyEnabled
+        prefs.edit().putBoolean(KEY_MEMORIES_ONLY, next).apply()
+        _uiState.update { it.copy(memoriesOnlyEnabled = next) }
     }
 
     fun selectFilterTag(tag: String) {
@@ -584,5 +591,6 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_GRID_COLUMNS = "grid_columns"
         private const val KEY_SHOW_TAG_BAR = "show_tag_bar"
+        private const val KEY_MEMORIES_ONLY = "memories_only"
     }
 }

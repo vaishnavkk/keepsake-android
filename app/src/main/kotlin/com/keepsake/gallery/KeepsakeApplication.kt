@@ -11,6 +11,11 @@ import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.local.KeepsakeDatabase
 import com.keepsake.gallery.reminders.MemoryReminderWorker
 import com.keepsake.gallery.reminders.ReminderScheduler
+import com.keepsake.gallery.ui.components.MediaStoreThumbnailFetcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Configures a shared Coil ImageLoader, lazy Room-backed KeepsakeRepository,
@@ -28,15 +33,28 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
         )
     }
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         MemoryReminderWorker.ensureNotificationChannel(this)
-        VibeIndexingWorker.schedulePeriodic(this)
         ReminderScheduler.scheduleNext(this, replaceExisting = false)
+        appScope.launch {
+            val deviceIds = repository.getDevicePhotoIds()
+            if (deviceIds.isNotEmpty()) {
+                val indexedIds = repository.getIndexedMediaStoreIds().toHashSet()
+                if (deviceIds.any { it !in indexedIds }) {
+                    VibeIndexingWorker.schedulePeriodic(this@KeepsakeApplication)
+                }
+            }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .components {
+                add(MediaStoreThumbnailFetcher.Factory())
+            }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)

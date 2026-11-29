@@ -131,4 +131,31 @@ class VibeClassifierTest {
         )
         assertFalse(blownOut.isVerifiedGoodVibe)
     }
+
+    @Test
+    fun peopleAnimalsAndClutterLabels_classifyAndFilterProperly() {
+        val dog = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 0,
+                maxSmilingProbability = -1f,
+                labels = listOf(DetectedLabel("Dog", 0.85f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 130.0,
+            )
+        )
+        assertTrue("Animals" in dog.aiTags)
+        assertTrue(dog.isVerifiedGoodVibe)
+
+        val plantClutter = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 0,
+                maxSmilingProbability = -1f,
+                labels = listOf(DetectedLabel("Houseplant", 0.82f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 140.0,
+            )
+        )
+        assertFalse(plantClutter.isVerifiedGoodVibe)
+        assertNotNull(plantClutter.disqualificationReason)
+    }
 }

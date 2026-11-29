@@ -2,6 +2,8 @@ package com.keepsake.gallery.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,7 +42,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -68,6 +74,7 @@ import com.keepsake.gallery.ui.state.KeepsakeUiState
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 import com.keepsake.gallery.ui.theme.PlusJakartaSans
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 fun GalleryScreen(
@@ -77,17 +84,36 @@ fun GalleryScreen(
     onGrantPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onSelectFilterTag: (String) -> Unit,
+    onToggleMemoriesOnly: () -> Unit,
     onSetGridColumns: (Int) -> Unit,
     onPhotoClick: (PhotoItem, List<PhotoItem>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
-    val filteredPhotos = remember(uiState.allPhotos, uiState.photoMetaById, uiState.activeFilterTag) {
+    val filteredPhotos = remember(
+        uiState.allPhotos,
+        uiState.photoMetaById,
+        uiState.activeFilterTag,
+        uiState.memoriesOnlyEnabled,
+    ) {
         uiState.filteredGalleryPhotos
     }
-    val memoryPhoto = remember(uiState.allPhotos, uiState.photoMetaById) {
-        uiState.memoryEchoPhoto
+    val echoPool = remember(uiState.allPhotos, uiState.photoMetaById) {
+        uiState.memoryEchoPool
     }
+    val shuffledEchoPool = remember(echoPool) {
+        if (echoPool.size > 1) echoPool.shuffled() else echoPool
+    }
+    var echoIndex by remember(shuffledEchoPool) { mutableIntStateOf(0) }
+    LaunchedEffect(shuffledEchoPool) {
+        if (shuffledEchoPool.size > 1) {
+            while (true) {
+                delay(2000L)
+                echoIndex = (echoIndex + 1) % shuffledEchoPool.size
+            }
+        }
+    }
+    val memoryPhoto = shuffledEchoPool.getOrNull(echoIndex)
     val gridColumns = uiState.gridColumns
     val selectedFilters = uiState.selectedFilterByPhotoId
     val handleTileClick = remember(filteredPhotos, onPhotoClick) {
@@ -174,11 +200,8 @@ fun GalleryScreen(
 
         if (memoryPhoto != null) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "memory_echo", contentType = { "memory_echo" }) {
-                val echoList = remember(filteredPhotos, uiState.allPhotos, memoryPhoto.id) {
-                    if (filteredPhotos.any { it.id == memoryPhoto.id }) filteredPhotos else uiState.allPhotos
-                }
-                val handleRevisit = remember(memoryPhoto, echoList, onPhotoClick) {
-                    { onPhotoClick(memoryPhoto, echoList) }
+                val handleRevisit = remember(memoryPhoto, shuffledEchoPool, onPhotoClick) {
+                    { onPhotoClick(memoryPhoto, shuffledEchoPool) }
                 }
                 MemoryEchoCard(
                     photo = memoryPhoto,
@@ -219,20 +242,41 @@ fun GalleryScreen(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.surfaceHigh)
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "${filteredPhotos.size} FRAMES",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.08.em,
-                        color = colors.onSurfaceVariant,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (uiState.memoriesOnlyEnabled) colors.primary else colors.surfaceHigh)
+                            .clickable(onClick = onToggleMemoriesOnly)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (uiState.memoriesOnlyEnabled) "Memories Only" else "All Photos",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.04.em,
+                            color = if (uiState.memoriesOnlyEnabled) colors.onPrimary else colors.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceHigh)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "${filteredPhotos.size} FRAMES",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.08.em,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -490,12 +534,18 @@ private fun MemoryEchoCard(
                 .height(192.dp)
                 .clickable(onClick = onRevisitClick),
         ) {
-            AsyncImage(
-                model = request,
-                contentDescription = "Memory Echo",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            Crossfade(
+                targetState = request,
+                animationSpec = tween(durationMillis = 420),
+                label = "memoryEchoCrossfade",
+            ) { currentRequest ->
+                AsyncImage(
+                    model = currentRequest,
+                    contentDescription = "Memory Echo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()

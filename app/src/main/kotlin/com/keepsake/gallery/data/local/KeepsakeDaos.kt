@@ -15,6 +15,9 @@ interface PhotoMetaDao {
     @Query("SELECT * FROM photo_meta")
     suspend fun getAllMetaOnce(): List<PhotoMetaEntity>
 
+    @Query("SELECT mediaStoreId FROM photo_meta WHERE updatedAt > 0")
+    suspend fun getIndexedMediaStoreIds(): List<Long>
+
     @Query("SELECT * FROM photo_meta WHERE isSuppressed = 1 ORDER BY updatedAt DESC")
     fun observeSuppressedMeta(): Flow<List<PhotoMetaEntity>>
 

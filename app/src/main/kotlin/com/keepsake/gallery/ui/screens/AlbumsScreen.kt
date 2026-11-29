@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -404,7 +405,11 @@ fun AlbumsScreen(
             }
         }
 
-        items(filteredDeviceFolders, key = { it.id }) { folder ->
+        itemsIndexed(
+            items = filteredDeviceFolders,
+            key = { idx, folder -> "folder_${idx}_${folder.id}" },
+            contentType = { _, _ -> "device_folder_row" },
+        ) { _, folder ->
             DeviceAlbumRow(
                 album = folder,
                 onClick = { onDeviceFolderClick(folder) },

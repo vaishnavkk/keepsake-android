@@ -34,6 +34,30 @@ class MediaStoreRepository(private val context: Context) {
     }
 
     /**
+     * Lightweight MediaStore ID-only query for fast delta scan checks on startup.
+     */
+    suspend fun getDevicePhotoIds(): List<Long> = withContext(Dispatchers.IO) {
+        val ids = mutableListOf<Long>()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        val projection = arrayOf(MediaStore.Images.Media._ID)
+        try {
+            contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                while (cursor.moveToNext()) {
+                    ids += cursor.getLong(idCol)
+                }
+            }
+        } catch (_: Exception) {
+            return@withContext emptyList()
+        }
+        ids
+    }
+
+    /**
      * Streams device photos on [Dispatchers.IO], emitting the first [initialChunkSize] items
      * immediately so the Gallery grid renders fast, then emitting the complete list once loaded.
      */
@@ -246,9 +270,10 @@ class MediaStoreRepository(private val context: Context) {
             .filterKeys { it != "Downloads" && it != "Screenshots" }
             .entries
             .sortedByDescending { it.value.size }
-            .map { (bucket, list) ->
+            .mapIndexed { idx, (bucket, list) ->
+                val slug = bucket.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-')
                 AlbumCollection(
-                    id = "device-${bucket.lowercase(Locale.US).replace(' ', '-')}",
+                    id = "folder_${idx}_${slug.ifEmpty { "bucket" }}",
                     name = bucket,
                     tag = "Device",
                     isDeviceFolder = true,

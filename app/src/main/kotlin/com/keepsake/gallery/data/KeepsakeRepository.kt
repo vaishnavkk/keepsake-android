@@ -28,6 +28,12 @@ class KeepsakeRepository(
     suspend fun loadDevicePhotos(): List<PhotoItem> =
         mediaStoreRepository?.loadDevicePhotos().orEmpty()
 
+    suspend fun getDevicePhotoIds(): List<Long> =
+        mediaStoreRepository?.getDevicePhotoIds().orEmpty()
+
+    suspend fun getIndexedMediaStoreIds(): List<Long> =
+        photoMetaDao.getIndexedMediaStoreIds()
+
     fun observeDevicePhotosChunked(initialChunkSize: Int = 120): Flow<List<PhotoItem>> =
         mediaStoreRepository?.observeDevicePhotosChunked(initialChunkSize) ?: flowOf(emptyList())
 
@@ -235,6 +241,14 @@ class KeepsakeRepository(
 
     companion object {
         val PRESET_TAGS = listOf("Happy", "Friends", "Landscape", "Solo", "Abstract")
+        private val MEMORY_FRONT_PAGE_TAGS = setOf(
+            "people",
+            "animals",
+            "landscape",
+            "solo",
+            "friends",
+            "happy",
+        )
         const val REMINDER_COOLDOWN_MS = 14L * 24L * 60L * 60L * 1000L
 
         fun parseTags(csv: String?): List<String> {
@@ -321,6 +335,33 @@ class KeepsakeRepository(
 
             // Graceful fallback while scanning hasn't completed yet
             return eligible.lastOrNull()?.takeIf { eligible.size > 4 } ?: eligible.firstOrNull()
+        }
+
+        fun isMemoryFrontPageEligible(meta: PhotoMetaEntity?): Boolean {
+            // Gracefully show unindexed photos until their first AI scan completes
+            if (meta == null || (meta.updatedAt == 0L && meta.aiTags.isEmpty())) return true
+            if (meta.isSuppressed) return false
+            if (meta.isVerifiedGoodVibe) return true
+            return effectiveTags(meta).any { it.lowercase() in MEMORY_FRONT_PAGE_TAGS }
+        }
+
+        fun selectMemoryEchoPool(
+            photos: List<PhotoItem>,
+            metaById: Map<Long, PhotoMetaEntity>,
+        ): List<PhotoItem> {
+            val eligible = photos.filter { metaById[it.id]?.isSuppressed != true }
+            if (eligible.isEmpty()) return emptyList()
+
+            val verified = eligible.filter { metaById[it.id]?.isVerifiedGoodVibe == true }
+            if (verified.isNotEmpty()) return verified
+
+            val cleanMemories = eligible.filter { photo ->
+                val meta = metaById[photo.id]
+                meta != null && effectiveTags(meta).any { it.lowercase() in MEMORY_FRONT_PAGE_TAGS }
+            }
+            if (cleanMemories.isNotEmpty()) return cleanMemories
+
+            return eligible
         }
 
         fun selectBestReminderCandidate(

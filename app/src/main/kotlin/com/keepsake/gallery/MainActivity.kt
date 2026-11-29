@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -236,6 +237,17 @@ private fun KeepsakeRoot(
     val topBarHeight = 64.dp + statusBarTop
     val bottomDockClearance = 88.dp + navBarBottom
 
+    BackHandler(
+        enabled = uiState.lightboxSession == null &&
+            uiState.activeTab != KeepsakeTab.GALLERY,
+    ) {
+        if (uiState.activeTab == KeepsakeTab.ALBUM_DETAIL) {
+            viewModel.navigateBackFromAlbumDetail()
+        } else {
+            viewModel.selectTab(KeepsakeTab.GALLERY)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -254,6 +266,7 @@ private fun KeepsakeRoot(
                         onGrantPermission = { permissionLauncher.launch(requiredPermissions) },
                         onOpenAppSettings = openAppSettings,
                         onSelectFilterTag = viewModel::selectFilterTag,
+                        onToggleMemoriesOnly = viewModel::toggleMemoriesOnly,
                         onSetGridColumns = viewModel::setGridColumns,
                         onPhotoClick = viewModel::openLightbox,
                     )
