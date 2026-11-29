@@ -39,3 +39,9 @@ references/
 Thumbs.db
 *.log
 perf_fix_logs.txt
+
+# Release signing & build outputs (never commit)
+*.jks
+*.keystore
+keystore.properties
+releases/

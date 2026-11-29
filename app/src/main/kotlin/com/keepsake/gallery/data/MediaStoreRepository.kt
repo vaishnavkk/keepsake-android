@@ -117,6 +117,11 @@ class MediaStoreRepository(private val context: Context) {
         } catch (_: SecurityException) {
             // Permission revoked mid-query; return empty safely
             return@withContext emptyList()
+        } catch (_: IllegalArgumentException) {
+            // External storage volume not yet mounted (e.g. immediately after cold boot)
+            return@withContext emptyList()
+        } catch (_: IllegalStateException) {
+            return@withContext emptyList()
         }
 
         photos

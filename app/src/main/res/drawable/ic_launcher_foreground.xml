@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist geometric lowercase 'k' in archival ink (#171818) -->
+    <path
+        android:fillColor="#171818"
+        android:pathData="M34,27h6.8v26.4L58.6,37h8.2L49.4,53.2L66.8,81h-8.1L44.6,57.8L40.8,61.3V81H34V27z" />
+    <!-- Muted gold archival dot (#C49A6C) -->
+    <path
+        android:fillColor="#C49A6C"
+        android:pathData="M73,70.5a4.5,4.5 0 1,1 0,9a4.5,4.5 0 1,1 0,-9z" />
+</vector>
