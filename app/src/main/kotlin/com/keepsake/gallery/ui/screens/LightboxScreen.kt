@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.model.CustomAlbumSummary
@@ -260,7 +261,9 @@ fun LightboxScreen(
                 val request = remember(photo.id) {
                     ImageRequest.Builder(context)
                         .data(photo.uri)
-                        .size(1600)
+                        .size(Size.ORIGINAL)
+                        .bitmapConfig(android.graphics.Bitmap.Config.ARGB_8888)
+                        .crossfade(false)
                         .build()
                 }
 

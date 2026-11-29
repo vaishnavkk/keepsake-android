@@ -23,6 +23,9 @@ data class PhotoItem(
     val mimeType: String,
     val vibeCategory: VibeCategory,
 ) {
+    val mediaStoreId: Long
+        get() = id
+
     val uri: Uri
         get() = Uri.parse(uriString)
 

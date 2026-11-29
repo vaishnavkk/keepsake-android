@@ -909,6 +909,9 @@ fun AlbumDetailScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val customAlbumId = target.customAlbumId
+    val handleTileClick = remember(photos, onPhotoClick) {
+        { clicked: PhotoItem -> onPhotoClick(clicked, photos) }
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
@@ -1031,16 +1034,20 @@ fun AlbumDetailScreen(
                 )
             }
         } else {
-            items(photos, key = { it.id }) { photo ->
+            items(
+                items = photos,
+                key = { it.mediaStoreId },
+                contentType = { "photo_tile" },
+            ) { photo ->
                 val applied = selectedFilterByPhotoId[photo.id] ?: FilterPreset.ORIGINAL
-                Box {
-                    PhotoThumbnailTile(
-                        photo = photo,
-                        gridColumns = gridColumns,
-                        appliedPreset = applied,
-                        onClick = { onPhotoClick(photo, photos) },
-                    )
-                    if (editMode && target.kind == AlbumDetailKind.CUSTOM && customAlbumId != null) {
+                if (editMode && target.kind == AlbumDetailKind.CUSTOM && customAlbumId != null) {
+                    Box {
+                        PhotoThumbnailTile(
+                            photo = photo,
+                            gridColumns = gridColumns,
+                            appliedPreset = applied,
+                            onPhotoClick = handleTileClick,
+                        )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1060,6 +1067,13 @@ fun AlbumDetailScreen(
                             )
                         }
                     }
+                } else {
+                    PhotoThumbnailTile(
+                        photo = photo,
+                        gridColumns = gridColumns,
+                        appliedPreset = applied,
+                        onPhotoClick = handleTileClick,
+                    )
                 }
             }
         }

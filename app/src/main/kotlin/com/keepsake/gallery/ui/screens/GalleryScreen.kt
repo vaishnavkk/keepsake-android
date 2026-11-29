@@ -1,5 +1,6 @@
 package com.keepsake.gallery.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -55,6 +56,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
@@ -85,6 +88,11 @@ fun GalleryScreen(
     val memoryPhoto = remember(uiState.allPhotos, uiState.photoMetaById) {
         uiState.memoryEchoPhoto
     }
+    val gridColumns = uiState.gridColumns
+    val selectedFilters = uiState.selectedFilterByPhotoId
+    val handleTileClick = remember(filteredPhotos, onPhotoClick) {
+        { clicked: PhotoItem -> onPhotoClick(clicked, filteredPhotos) }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -106,7 +114,7 @@ fun GalleryScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Fixed(uiState.gridColumns),
+            columns = GridCells.Fixed(gridColumns),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -165,17 +173,16 @@ fun GalleryScreen(
         }
 
         if (memoryPhoto != null) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "memory_echo") {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "memory_echo", contentType = { "memory_echo" }) {
+                val echoList = remember(filteredPhotos, uiState.allPhotos, memoryPhoto.id) {
+                    if (filteredPhotos.any { it.id == memoryPhoto.id }) filteredPhotos else uiState.allPhotos
+                }
+                val handleRevisit = remember(memoryPhoto, echoList, onPhotoClick) {
+                    { onPhotoClick(memoryPhoto, echoList) }
+                }
                 MemoryEchoCard(
                     photo = memoryPhoto,
-                    onRevisitClick = {
-                        val list = if (filteredPhotos.any { it.id == memoryPhoto.id }) {
-                            filteredPhotos
-                        } else {
-                            uiState.allPhotos
-                        }
-                        onPhotoClick(memoryPhoto, list)
-                    },
+                    onRevisitClick = handleRevisit,
                 )
             }
         }
@@ -240,14 +247,15 @@ fun GalleryScreen(
         } else {
             items(
                 items = filteredPhotos,
-                key = { it.id },
+                key = { it.mediaStoreId },
+                contentType = { "photo_tile" },
             ) { photo ->
-                val applied = uiState.selectedFilterByPhotoId[photo.id] ?: FilterPreset.ORIGINAL
+                val applied = selectedFilters[photo.id] ?: FilterPreset.ORIGINAL
                 PhotoThumbnailTile(
                     photo = photo,
-                    gridColumns = uiState.gridColumns,
+                    gridColumns = gridColumns,
                     appliedPreset = applied,
-                    onClick = { onPhotoClick(photo, filteredPhotos) },
+                    onPhotoClick = handleTileClick,
                 )
             }
         }
@@ -401,6 +409,9 @@ private fun TagFilterBar(
 ) {
     val colors = KeepsakeThemeTokens.colors
     val tags = remember(uiState.photoMetaById) { uiState.availableGalleryTags }
+    val tagCounts = remember(tags, uiState.allPhotos, uiState.photoMetaById) {
+        tags.associateWith { tag -> uiState.countForFilter(tag) }
+    }
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -410,7 +421,7 @@ private fun TagFilterBar(
     ) {
         items(tags, key = { it }) { tag ->
             val selected = uiState.activeFilterTag.equals(tag, ignoreCase = true)
-            val count = uiState.countForFilter(tag)
+            val count = tagCounts[tag] ?: 0
             Row(
                 modifier = Modifier
                     .height(32.dp)
@@ -457,7 +468,11 @@ private fun MemoryEchoCard(
     val request = remember(photo.id) {
         ImageRequest.Builder(context)
             .data(photo.uri)
-            .size(960)
+            .size(Size(960, 576))
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowHardware(true)
+            .crossfade(false)
             .build()
     }
 

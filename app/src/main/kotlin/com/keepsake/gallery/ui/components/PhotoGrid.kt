@@ -1,48 +1,47 @@
 package com.keepsake.gallery.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 
 /**
- * High-performance square 1:1 archival tile with zero rounded corners (per DESIGN.md)
- * and resolution-aware Coil thumbnail caching.
+ * High-performance square 1:1 archival tile with zero rounded corners,
+ * flat drawing surface, strictly downsampled RGB_565 hardware thumbnails,
+ * and zero per-tile shadow/blur/overlay allocations.
  */
 @Composable
 fun PhotoThumbnailTile(
     photo: PhotoItem,
     gridColumns: Int,
     appliedPreset: FilterPreset = FilterPreset.ORIGINAL,
-    onClick: () -> Unit,
+    onPhotoClick: (PhotoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
     val context = LocalContext.current
     val thumbSizePx = remember(gridColumns) {
         when {
-            gridColumns <= 3 -> 420
-            gridColumns <= 5 -> 280
-            gridColumns <= 7 -> 180
-            else -> 128
+            gridColumns <= 3 -> 320
+            gridColumns <= 5 -> 240
+            gridColumns <= 7 -> 160
+            else -> 112
         }
     }
 
@@ -53,18 +52,26 @@ fun PhotoThumbnailTile(
     val request = remember(photo.id, thumbSizePx) {
         ImageRequest.Builder(context)
             .data(photo.uri)
-            .size(thumbSizePx)
+            .size(Size(thumbSizePx, thumbSizePx))
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .allowHardware(true)
             .memoryCacheKey("thumb_${photo.id}_$thumbSizePx")
-            .diskCacheKey("thumb_${photo.id}")
+            .diskCacheKey("thumb_${photo.id}_$thumbSizePx")
             .crossfade(false)
             .build()
     }
 
+    val clickHandler = remember(photo.id, onPhotoClick) {
+        { onPhotoClick(photo) }
+    }
+
     Box(
         modifier = modifier
+            .fillMaxWidth()
             .aspectRatio(1f)
             .background(colors.surfaceContainer)
-            .clickable(onClick = onClick),
+            .clickable(onClick = clickHandler),
     ) {
         AsyncImage(
             model = request,
@@ -73,16 +80,5 @@ fun PhotoThumbnailTile(
             colorFilter = colorFilter,
             modifier = Modifier.fillMaxSize(),
         )
-
-        if (appliedPreset != FilterPreset.ORIGINAL && gridColumns <= 7) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(colors.goldAccent),
-            )
-        }
     }
 }

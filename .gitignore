@@ -38,3 +38,4 @@ references/
 .DS_Store
 Thumbs.db
 *.log
+perf_fix_logs.txt

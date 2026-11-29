@@ -48,7 +48,8 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(128L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(180)
+            .crossfade(false)
+            .allowRgb565(true)
             .respectCacheHeaders(false)
             .build()
     }
