@@ -15,6 +15,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 /**
@@ -25,7 +28,18 @@ class MediaStoreRepository(private val context: Context) {
     private val contentResolver: ContentResolver = context.contentResolver
 
     suspend fun loadDevicePhotos(): List<PhotoItem> = withContext(Dispatchers.IO) {
+        var latest = emptyList<PhotoItem>()
+        observeDevicePhotosChunked(initialChunkSize = Int.MAX_VALUE).collect { latest = it }
+        latest
+    }
+
+    /**
+     * Streams device photos on [Dispatchers.IO], emitting the first [initialChunkSize] items
+     * immediately so the Gallery grid renders fast, then emitting the complete list once loaded.
+     */
+    fun observeDevicePhotosChunked(initialChunkSize: Int = 120): Flow<List<PhotoItem>> = flow {
         val photos = mutableListOf<PhotoItem>()
+        var emittedInitial = false
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -112,20 +126,26 @@ class MediaStoreRepository(private val context: Context) {
                         mimeType = mimeType,
                         vibeCategory = vibe,
                     )
+
+                    if (!emittedInitial && photos.size >= initialChunkSize) {
+                        emittedInitial = true
+                        emit(photos.toList())
+                    }
                 }
             }
         } catch (_: SecurityException) {
-            // Permission revoked mid-query; return empty safely
-            return@withContext emptyList()
+            emit(emptyList())
+            return@flow
         } catch (_: IllegalArgumentException) {
-            // External storage volume not yet mounted (e.g. immediately after cold boot)
-            return@withContext emptyList()
+            emit(emptyList())
+            return@flow
         } catch (_: IllegalStateException) {
-            return@withContext emptyList()
+            emit(emptyList())
+            return@flow
         }
 
-        photos
-    }
+        emit(photos.toList())
+    }.flowOn(Dispatchers.IO)
 
     suspend fun loadExifForPhoto(photo: PhotoItem): PhotoExif = withContext(Dispatchers.IO) {
         var make = ""

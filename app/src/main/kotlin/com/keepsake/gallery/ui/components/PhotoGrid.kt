@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
@@ -49,15 +50,17 @@ fun PhotoThumbnailTile(
         appliedPreset.toColorMatrix()?.let { ColorFilter.colorMatrix(it) }
     }
 
-    val request = remember(photo.id, thumbSizePx) {
+    val request = remember(photo.mediaStoreId, thumbSizePx) {
         ImageRequest.Builder(context)
             .data(photo.uri)
             .size(Size(thumbSizePx, thumbSizePx))
             .precision(Precision.INEXACT)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
-            .memoryCacheKey("thumb_${photo.id}_$thumbSizePx")
-            .diskCacheKey("thumb_${photo.id}_$thumbSizePx")
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCacheKey("${photo.mediaStoreId}_$thumbSizePx")
+            .diskCacheKey("${photo.mediaStoreId}_$thumbSizePx")
             .crossfade(false)
             .build()
     }

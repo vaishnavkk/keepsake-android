@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import com.keepsake.gallery.reminders.MemoryReminderWorker
 import com.keepsake.gallery.ui.components.ElasticPullArchiveContainer
 import com.keepsake.gallery.ui.components.FloatingPillNavBar
 import com.keepsake.gallery.ui.components.KeepsakeTopBar
+import com.keepsake.gallery.ui.components.WavySplashOverlay
 import com.keepsake.gallery.ui.screens.AlbumDetailScreen
 import com.keepsake.gallery.ui.screens.AlbumsScreen
 import com.keepsake.gallery.ui.screens.CreateAlbumDialog
@@ -145,6 +147,18 @@ private fun KeepsakeRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = KeepsakeThemeTokens.colors
+    var showOpeningWave by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        delay(2000L)
+        showOpeningWave = false
+    }
+
+    LaunchedEffect(uiState.lightboxSession) {
+        if (uiState.lightboxSession != null) {
+            showOpeningWave = false
+        }
+    }
 
     val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         arrayOf(
@@ -408,5 +422,7 @@ private fun KeepsakeRoot(
                 }
             }
         }
+
+        WavySplashOverlay(visible = showOpeningWave)
     }
 }

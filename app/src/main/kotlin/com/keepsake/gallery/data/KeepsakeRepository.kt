@@ -10,6 +10,7 @@ import com.keepsake.gallery.data.model.PhotoExif
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.data.model.VibeCategory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Single source of truth coordinating MediaStore device photos and Room persistence.
@@ -26,6 +27,9 @@ class KeepsakeRepository(
 
     suspend fun loadDevicePhotos(): List<PhotoItem> =
         mediaStoreRepository?.loadDevicePhotos().orEmpty()
+
+    fun observeDevicePhotosChunked(initialChunkSize: Int = 120): Flow<List<PhotoItem>> =
+        mediaStoreRepository?.observeDevicePhotosChunked(initialChunkSize) ?: flowOf(emptyList())
 
     suspend fun loadExifForPhoto(photo: PhotoItem): PhotoExif? =
         mediaStoreRepository?.loadExifForPhoto(photo)

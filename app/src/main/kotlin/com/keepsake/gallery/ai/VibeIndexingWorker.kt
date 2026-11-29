@@ -13,6 +13,7 @@ import androidx.work.workDataOf
 import com.keepsake.gallery.KeepsakeApplication
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 
 /**
@@ -86,6 +87,7 @@ class VibeIndexingWorker(
 
                     processed++
                     setProgress(workDataOf(KEY_PROCESSED to processed, KEY_TOTAL to total))
+                    delay(50L)
                     yield()
                 }
             }
@@ -112,6 +114,7 @@ class VibeIndexingWorker(
         fun schedulePeriodic(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiresBatteryNotLow(true)
+                .setRequiresDeviceIdle(true)
                 .build()
 
             val request = PeriodicWorkRequestBuilder<VibeIndexingWorker>(

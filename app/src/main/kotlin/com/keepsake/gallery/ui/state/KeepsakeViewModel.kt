@@ -21,13 +21,19 @@ import com.keepsake.gallery.reminders.ReminderCadence
 import com.keepsake.gallery.reminders.ReminderPreferences
 import com.keepsake.gallery.reminders.ReminderScheduler
 import com.keepsake.gallery.reminders.ReminderSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@OptIn(FlowPreview::class)
 class KeepsakeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: KeepsakeRepository = (application as KeepsakeApplication).repository
@@ -49,12 +55,20 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<KeepsakeUiState> = _uiState.asStateFlow()
 
     private val devicePhotosFlow = MutableStateFlow<List<PhotoItem>>(emptyList())
+    private var refreshJob: Job? = null
+
+    private data class CombinedArchiveData(
+        val metaById: Map<Long, PhotoMetaEntity>,
+        val summaries: List<CustomAlbumSummary>,
+        val photos: List<PhotoItem>,
+        val deviceFolders: List<AlbumCollection>,
+    )
 
     init {
         viewModelScope.launch {
             combine(
                 devicePhotosFlow,
-                repository.allPhotoMeta,
+                repository.allPhotoMeta.debounce(400L),
                 repository.customAlbums,
                 repository.albumCrossRefs,
             ) { photos, metaList, albums, crossRefs ->
@@ -62,12 +76,18 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                 val photoById = photos.associateBy { it.id }
                 val refsByAlbum = crossRefs.groupBy { it.albumId }
                 val summaries = buildAlbumSummaries(albums, refsByAlbum, photoById)
-                Triple(metaById, summaries, photos)
-            }.collect { (metaById, summaries, photos) ->
+                val folders = repository.buildDeviceFolders(photos)
+                CombinedArchiveData(
+                    metaById = metaById,
+                    summaries = summaries,
+                    photos = photos,
+                    deviceFolders = folders,
+                )
+            }.flowOn(Dispatchers.Default).collect { combined ->
                 _uiState.update { state ->
                     val updatedDetail = state.albumDetailTarget?.let { target ->
                         if (target.kind == AlbumDetailKind.CUSTOM) {
-                            val matchingAlbum = summaries.firstOrNull { it.id == target.customAlbumId }
+                            val matchingAlbum = combined.summaries.firstOrNull { it.id == target.customAlbumId }
                             if (matchingAlbum != null) {
                                 target.copy(title = matchingAlbum.name)
                             } else {
@@ -85,7 +105,7 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                     val validFilter = if (
                         state.activeFilterTag == KeepsakeUiState.FILTER_ALL ||
                         KeepsakeRepository.PRESET_TAGS.any { it.equals(state.activeFilterTag, ignoreCase = true) } ||
-                        metaById.values.any { m ->
+                        combined.metaById.values.any { m ->
                             KeepsakeRepository.effectiveTags(m).any { it.equals(state.activeFilterTag, ignoreCase = true) }
                         }
                     ) {
@@ -95,9 +115,10 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                     }
 
                     state.copy(
-                        allPhotos = photos,
-                        photoMetaById = metaById,
-                        customAlbums = summaries,
+                        allPhotos = combined.photos,
+                        photoMetaById = combined.metaById,
+                        customAlbums = combined.summaries,
+                        deviceFolders = combined.deviceFolders,
                         albumDetailTarget = updatedDetail,
                         activeTab = nextTab,
                         activeFilterTag = validFilter,
@@ -166,25 +187,22 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshPhotos() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingPhotos = true) }
-            val loaded = repository.loadDevicePhotos()
-            val folders = repository.buildDeviceFolders(loaded)
-            devicePhotosFlow.value = loaded
-            _uiState.update { state ->
-                state.copy(
-                    isLoadingPhotos = false,
-                    deviceFolders = folders,
-                )
-            }
-            val deepLinkId = pendingDeepLinkMediaId
-            if (deepLinkId != null) {
-                val match = loaded.firstOrNull { it.id == deepLinkId }
-                pendingDeepLinkMediaId = null
-                if (match != null) {
-                    openLightbox(match, loaded)
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPhotos = it.allPhotos.isEmpty()) }
+            repository.observeDevicePhotosChunked(initialChunkSize = 120).collect { chunk ->
+                devicePhotosFlow.value = chunk
+                _uiState.update { it.copy(isLoadingPhotos = false) }
+                val deepLinkId = pendingDeepLinkMediaId
+                if (deepLinkId != null) {
+                    val match = chunk.firstOrNull { it.id == deepLinkId }
+                    if (match != null) {
+                        pendingDeepLinkMediaId = null
+                        openLightbox(match, chunk)
+                    }
                 }
             }
+            pendingDeepLinkMediaId = null
         }
     }
 
