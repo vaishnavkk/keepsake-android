@@ -29,6 +29,7 @@ class VibeIndexingWorker(
         val app = applicationContext as? KeepsakeApplication ?: return Result.failure()
         val repository = app.repository
         val forceUnscored = inputData.getBoolean(KEY_SCAN_UNSCORED, false)
+        val forceRescanAll = inputData.getBoolean(KEY_FORCE_RESCAN_ALL, false)
 
         val photos = repository.loadDevicePhotos()
         if (photos.isEmpty()) {
@@ -40,8 +41,10 @@ class VibeIndexingWorker(
         val pending = photos.filter { photo ->
             val meta = existingById[photo.id]
             when {
+                forceRescanAll -> true
                 meta == null -> true
                 meta.aiTags.isEmpty() && meta.updatedAt == 0L -> true
+                meta.updatedAt == 0L -> true
                 forceUnscored && meta.aiTags.isEmpty() && meta.vibeScore == 0f && !meta.isVerifiedGoodVibe -> true
                 else -> false
             }
@@ -104,11 +107,13 @@ class VibeIndexingWorker(
     }
 
     companion object {
+        const val CLASSIFIER_VERSION = 2
         const val PERIODIC_WORK_NAME = "keepsake_periodic_vibe_indexing"
         const val IMMEDIATE_WORK_NAME = "keepsake_immediate_vibe_scan"
         const val KEY_PROCESSED = "processed"
         const val KEY_TOTAL = "total"
         const val KEY_SCAN_UNSCORED = "scan_unscored"
+        const val KEY_FORCE_RESCAN_ALL = "force_rescan_all"
         private const val BATCH_SIZE = 25
 
         fun schedulePeriodic(context: Context) {
@@ -134,6 +139,19 @@ class VibeIndexingWorker(
         fun enqueueImmediateScan(context: Context): UUID {
             val request = OneTimeWorkRequestBuilder<VibeIndexingWorker>()
                 .setInputData(workDataOf(KEY_SCAN_UNSCORED to true))
+                .build()
+
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
+            return request.id
+        }
+
+        fun enqueueRescanAll(context: Context): UUID {
+            val request = OneTimeWorkRequestBuilder<VibeIndexingWorker>()
+                .setInputData(workDataOf(KEY_FORCE_RESCAN_ALL to true))
                 .build()
 
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(

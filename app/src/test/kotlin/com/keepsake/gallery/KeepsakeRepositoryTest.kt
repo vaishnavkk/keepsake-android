@@ -246,6 +246,10 @@ private class InMemoryPhotoMetaDao : PhotoMetaDao {
         val current = rows.value[mediaStoreId] ?: return
         rows.value = rows.value + (mediaStoreId to current.copy(userTags = userTags, updatedAt = updatedAt))
     }
+
+    override suspend fun resetAllUpdatedTimestamps() {
+        rows.value = rows.value.mapValues { (_, meta) -> meta.copy(updatedAt = 0L) }
+    }
 }
 
 private class InMemoryCustomAlbumDao : CustomAlbumDao {

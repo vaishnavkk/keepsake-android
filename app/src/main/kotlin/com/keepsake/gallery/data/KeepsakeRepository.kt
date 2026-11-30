@@ -34,6 +34,9 @@ class KeepsakeRepository(
     suspend fun getIndexedMediaStoreIds(): List<Long> =
         photoMetaDao.getIndexedMediaStoreIds()
 
+    suspend fun resetAiScanTimestamps() =
+        photoMetaDao.resetAllUpdatedTimestamps()
+
     fun observeDevicePhotosChunked(initialChunkSize: Int = 120): Flow<List<PhotoItem>> =
         mediaStoreRepository?.observeDevicePhotosChunked(initialChunkSize) ?: flowOf(emptyList())
 

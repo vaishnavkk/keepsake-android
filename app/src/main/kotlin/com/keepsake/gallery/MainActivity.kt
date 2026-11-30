@@ -323,6 +323,7 @@ private fun KeepsakeRoot(
                     },
                     onRestorePhoto = viewModel::restorePhoto,
                     onScanNow = viewModel::triggerAiScanNow,
+                    onRescanAll = viewModel::triggerRescanAll,
                 )
             }
         }

@@ -3,6 +3,8 @@ package com.keepsake.gallery
 import com.keepsake.gallery.ai.DetectedLabel
 import com.keepsake.gallery.ai.VibeClassifier
 import com.keepsake.gallery.ai.VibeSignals
+import com.keepsake.gallery.data.KeepsakeRepository
+import com.keepsake.gallery.data.local.PhotoMetaEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -157,5 +159,102 @@ class VibeClassifierTest {
         )
         assertFalse(plantClutter.isVerifiedGoodVibe)
         assertNotNull(plantClutter.disqualificationReason)
+    }
+
+    @Test
+    fun posterWithFaceAndText_andPassportPhoto_areDisqualifiedFromMemoriesOnly() {
+        // Real candid face photo passes and appears in Memories Only
+        val candid = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.85f,
+                labels = listOf(DetectedLabel("Outdoor", 0.78f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 135.0,
+                recognizedTextChars = 0,
+                recognizedTextBlocks = 0,
+                textAreaRatio = 0f,
+                isPassportPhoto = false,
+            )
+        )
+        assertTrue(candid.isVerifiedGoodVibe)
+        assertFalse(candid.isClutter)
+        assertTrue("People" in candid.aiTags)
+        assertTrue(
+            KeepsakeRepository.isMemoryFrontPageEligible(
+                PhotoMetaEntity(
+                    mediaStoreId = 1L,
+                    aiTags = candid.aiTags.joinToString(","),
+                    vibeScore = candid.vibeScore,
+                    isVerifiedGoodVibe = candid.isVerifiedGoodVibe,
+                    updatedAt = 1000L,
+                )
+            )
+        )
+
+        // Poster with a face + >= 25 chars of text is disqualified & excluded from Memories Only
+        val posterWithFace = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.88f,
+                labels = listOf(DetectedLabel("Person", 0.90f)),
+                relativePathOrBucket = "Pictures/Downloads/",
+                averageLuminance = 150.0,
+                recognizedTextChars = 32,
+                recognizedTextBlocks = 2,
+                textAreaRatio = 0.06f,
+                isPassportPhoto = false,
+            )
+        )
+        assertTrue(posterWithFace.isClutter)
+        assertFalse(posterWithFace.isVerifiedGoodVibe)
+        assertFalse("People" in posterWithFace.aiTags)
+        assertFalse(
+            KeepsakeRepository.isMemoryFrontPageEligible(
+                PhotoMetaEntity(
+                    mediaStoreId = 2L,
+                    aiTags = posterWithFace.aiTags.joinToString(","),
+                    vibeScore = posterWithFace.vibeScore,
+                    isVerifiedGoodVibe = posterWithFace.isVerifiedGoodVibe,
+                    updatedAt = 1000L,
+                )
+            )
+        )
+
+        // Centered, straight-on single face on solid uniform studio background (passport photo) is disqualified
+        assertTrue(
+            VibeClassifier.isLikelyPassportGeometry(
+                faceCount = 1,
+                centerXRatio = 0.50f,
+                headEulerAngleY = 2.0f,
+                headEulerAngleZ = -1.5f,
+                faceWidthRatio = 0.34f,
+                faceAreaRatio = 0.16f,
+            )
+        )
+        val passport = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.15f,
+                labels = listOf(DetectedLabel("Person", 0.92f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 175.0,
+                isPassportPhoto = true,
+            )
+        )
+        assertTrue(passport.isClutter)
+        assertFalse(passport.isVerifiedGoodVibe)
+        assertFalse("People" in passport.aiTags)
+        assertFalse(
+            KeepsakeRepository.isMemoryFrontPageEligible(
+                PhotoMetaEntity(
+                    mediaStoreId = 3L,
+                    aiTags = passport.aiTags.joinToString(","),
+                    vibeScore = passport.vibeScore,
+                    isVerifiedGoodVibe = passport.isVerifiedGoodVibe,
+                    updatedAt = 1000L,
+                )
+            )
+        )
     }
 }

@@ -40,14 +40,26 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
         MemoryReminderWorker.ensureNotificationChannel(this)
         ReminderScheduler.scheduleNext(this, replaceExisting = false)
         appScope.launch {
-            val deviceIds = repository.getDevicePhotoIds()
-            if (deviceIds.isNotEmpty()) {
-                val indexedIds = repository.getIndexedMediaStoreIds().toHashSet()
-                if (deviceIds.any { it !in indexedIds }) {
-                    VibeIndexingWorker.schedulePeriodic(this@KeepsakeApplication)
+            val prefs = getSharedPreferences("keepsake_prefs_m1", MODE_PRIVATE)
+            val savedVersion = prefs.getInt(KEY_CLASSIFIER_VERSION, 1)
+            if (savedVersion < VibeIndexingWorker.CLASSIFIER_VERSION) {
+                repository.resetAiScanTimestamps()
+                prefs.edit().putInt(KEY_CLASSIFIER_VERSION, VibeIndexingWorker.CLASSIFIER_VERSION).apply()
+                VibeIndexingWorker.enqueueImmediateScan(this@KeepsakeApplication)
+            } else {
+                val deviceIds = repository.getDevicePhotoIds()
+                if (deviceIds.isNotEmpty()) {
+                    val indexedIds = repository.getIndexedMediaStoreIds().toHashSet()
+                    if (deviceIds.any { it !in indexedIds }) {
+                        VibeIndexingWorker.schedulePeriodic(this@KeepsakeApplication)
+                    }
                 }
             }
         }
+    }
+
+    companion object {
+        private const val KEY_CLASSIFIER_VERSION = "classifier_version"
     }
 
     override fun newImageLoader(): ImageLoader {

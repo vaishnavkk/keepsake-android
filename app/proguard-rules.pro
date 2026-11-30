@@ -26,9 +26,10 @@
 -keep class com.keepsake.gallery.ai.VibeIndexingWorker { *; }
 -keep class com.keepsake.gallery.reminders.MemoryReminderWorker { *; }
 
-# ML Kit (Face Detection & Image Labeling) + Google Play Services tasks
+# ML Kit (Face Detection, Image Labeling, Text Recognition) + Google Play Services tasks
 -keep class com.google.mlkit.** { *; }
 -keepclassmembers class com.google.mlkit.** { *; }
+-keep class com.google.mlkit.vision.text.** { *; }
 -keep class com.google.android.gms.tasks.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**

@@ -20,8 +20,8 @@ android {
     applicationId = "com.vaishnavkk.keepsake"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.0.2"
+    versionCode = 4
+    versionName = "1.0.3"
   }
 
   signingConfigs {
@@ -105,6 +105,7 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.mlkit.face.detection)
   implementation(libs.mlkit.image.labeling)
+  implementation(libs.mlkit.text.recognition)
 
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)

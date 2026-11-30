@@ -586,6 +586,25 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         VibeIndexingWorker.enqueueImmediateScan(getApplication())
     }
 
+    fun triggerRescanAll() {
+        if (_uiState.value.isAiScanning) return
+        if (!_uiState.value.hasMediaPermission) {
+            showToast("Grant photo access to scan memories")
+            return
+        }
+        viewModelScope.launch {
+            repository.resetAiScanTimestamps()
+            _uiState.update {
+                it.copy(
+                    isAiScanning = true,
+                    aiScanProcessed = 0,
+                    aiScanTotal = it.allPhotos.size,
+                )
+            }
+            VibeIndexingWorker.enqueueRescanAll(getApplication())
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "keepsake_prefs_m1"
         private const val KEY_DARK_THEME = "dark_theme"

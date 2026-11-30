@@ -101,6 +101,7 @@ fun SettingsScreen(
     onNotificationPermissionDenied: () -> Unit,
     onRestorePhoto: (Long) -> Unit,
     onScanNow: () -> Unit,
+    onRescanAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -492,27 +493,50 @@ fun SettingsScreen(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(CircleShape)
-                            .background(if (uiState.isAiScanning) colors.surfaceHighest else colors.primary)
-                            .border(
-                                width = 1.dp,
-                                color = if (uiState.isAiScanning) colors.hairline else colors.primary,
-                                shape = CircleShape,
-                            )
-                            .clickable(enabled = !uiState.isAiScanning, onClick = onScanNow)
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (uiState.isAiScanning) "Scanning" else "Scan Now",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = if (uiState.isAiScanning) colors.onSurfaceVariant else colors.onPrimary,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceLow)
+                                .border(1.dp, colors.hairline, CircleShape)
+                                .clickable(enabled = !uiState.isAiScanning, onClick = onRescanAll)
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Re-scan All",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = if (uiState.isAiScanning) colors.onSurfaceVariant else colors.onSurface,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(if (uiState.isAiScanning) colors.surfaceHighest else colors.primary)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (uiState.isAiScanning) colors.hairline else colors.primary,
+                                    shape = CircleShape,
+                                )
+                                .clickable(enabled = !uiState.isAiScanning, onClick = onScanNow)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (uiState.isAiScanning) "Scanning" else "Scan Now",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = if (uiState.isAiScanning) colors.onSurfaceVariant else colors.onPrimary,
+                            )
+                        }
                     }
                 }
 

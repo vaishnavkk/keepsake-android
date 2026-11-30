@@ -8,17 +8,23 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.label.ImageLabeler
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -35,6 +41,10 @@ data class VibeSignals(
     val relativePathOrBucket: String,
     val averageLuminance: Double,
     val isSuppressed: Boolean = false,
+    val recognizedTextChars: Int = 0,
+    val recognizedTextBlocks: Int = 0,
+    val textAreaRatio: Float = 0f,
+    val isPassportPhoto: Boolean = false,
 )
 
 data class VibeClassificationResult(
@@ -42,6 +52,7 @@ data class VibeClassificationResult(
     val vibeScore: Float,
     val isVerifiedGoodVibe: Boolean,
     val disqualificationReason: String? = null,
+    val isClutter: Boolean = false,
 )
 
 /**
@@ -64,6 +75,10 @@ class VibeClassifier : AutoCloseable {
             .setConfidenceThreshold(0.45f)
             .build()
         ImageLabeling.getClient(options)
+    }
+
+    private val textRecognizer: TextRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     suspend fun classifyUri(
@@ -97,6 +112,7 @@ class VibeClassifier : AutoCloseable {
         val image = InputImage.fromBitmap(bitmap, 0)
         val faces = awaitTask(faceDetector.process(image))
         val rawLabels = awaitTask(imageLabeler.process(image))
+        val visionText = runCatching { awaitTask(textRecognizer.process(image)) }.getOrNull()
 
         val maxSmile = faces.mapNotNull { it.smilingProbability }
             .filter { it >= 0f }
@@ -104,6 +120,16 @@ class VibeClassifier : AutoCloseable {
 
         val detectedLabels = rawLabels.map { DetectedLabel(it.text, it.confidence) }
         val avgLuminance = computeAverageLuminance(bitmap)
+
+        val imageArea = (bitmap.width * bitmap.height).coerceAtLeast(1).toFloat()
+        val textChars = visionText?.text?.count { !it.isWhitespace() } ?: 0
+        val textBlocks = visionText?.textBlocks?.size ?: 0
+        val textBoxArea = visionText?.textBlocks?.sumOf { block ->
+            val box = block.boundingBox ?: return@sumOf 0
+            (box.width().coerceAtLeast(0) * box.height().coerceAtLeast(0))
+        } ?: 0
+        val textAreaRatio = (textBoxArea.toFloat() / imageArea).coerceIn(0f, 1f)
+        val passportFlag = isLikelyPassportPhoto(bitmap, faces)
 
         return evaluateSignals(
             VibeSignals(
@@ -113,6 +139,10 @@ class VibeClassifier : AutoCloseable {
                 relativePathOrBucket = relativePathOrBucket,
                 averageLuminance = avgLuminance,
                 isSuppressed = isSuppressed,
+                recognizedTextChars = textChars,
+                recognizedTextBlocks = textBlocks,
+                textAreaRatio = textAreaRatio,
+                isPassportPhoto = passportFlag,
             )
         )
     }
@@ -120,6 +150,7 @@ class VibeClassifier : AutoCloseable {
     override fun close() {
         runCatching { faceDetector.close() }
         runCatching { imageLabeler.close() }
+        runCatching { textRecognizer.close() }
     }
 
     companion object {
@@ -129,6 +160,10 @@ class VibeClassifier : AutoCloseable {
         const val VERIFIED_VIBE_THRESHOLD = 0.65f
         const val MIN_LUMINANCE = 18.0
         const val MAX_LUMINANCE = 245.0
+        const val MAX_TEXT_CHARS = 25
+        const val MAX_TEXT_BLOCKS = 3
+        const val MAX_TEXT_AREA_RATIO = 0.08f
+        const val PASSPORT_UNIFORM_STDDEV_THRESHOLD = 18.0
 
         private val DISQUALIFIED_FOLDER_KEYWORDS = listOf(
             "screenshots",
@@ -301,6 +336,10 @@ class VibeClassifier : AutoCloseable {
                     DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
                 }
 
+            val hasPosterOrTextClutter = signals.recognizedTextChars >= MAX_TEXT_CHARS ||
+                signals.recognizedTextBlocks >= MAX_TEXT_BLOCKS ||
+                signals.textAreaRatio >= MAX_TEXT_AREA_RATIO
+
             val badLuminanceReason = when {
                 signals.averageLuminance < MIN_LUMINANCE -> "Pitch dark frame (luminance=${signals.averageLuminance.toInt()})"
                 signals.averageLuminance > MAX_LUMINANCE -> "Overexposed frame (luminance=${signals.averageLuminance.toInt()})"
@@ -310,6 +349,8 @@ class VibeClassifier : AutoCloseable {
             val disqualificationReason = when {
                 signals.isSuppressed -> "Suppressed by user"
                 disqualifiedFolder != null -> "Non-memory folder ($disqualifiedFolder)"
+                hasPosterOrTextClutter -> "Text/poster clutter (chars=${signals.recognizedTextChars}, blocks=${signals.recognizedTextBlocks})"
+                signals.isPassportPhoto -> "Passport/ID portrait"
                 disqualifiedLabel != null -> "Non-memory content (${disqualifiedLabel.text})"
                 badLuminanceReason != null -> badLuminanceReason
                 else -> null
@@ -318,6 +359,9 @@ class VibeClassifier : AutoCloseable {
             val isDisqualified = disqualificationReason != null
             if (isDisqualified) {
                 tags.remove("Happy")
+                tags.remove("People")
+                tags.remove("Solo")
+                tags.remove("Friends")
             }
 
             val verified = !isDisqualified && vibeScore >= VERIFIED_VIBE_THRESHOLD
@@ -327,7 +371,109 @@ class VibeClassifier : AutoCloseable {
                 vibeScore = if (isDisqualified) min(vibeScore, 0.25f) else vibeScore,
                 isVerifiedGoodVibe = verified,
                 disqualificationReason = disqualificationReason,
+                isClutter = isDisqualified,
             )
+        }
+
+        fun isLikelyPassportPhoto(bitmap: Bitmap, faces: List<Face>): Boolean {
+            if (faces.size != 1 || bitmap.width <= 0 || bitmap.height <= 0) return false
+            val face = faces.first()
+            val box = face.boundingBox
+            val widthRatio = box.width().toFloat() / bitmap.width.toFloat()
+            val areaRatio = (box.width().toFloat() * box.height().toFloat()) /
+                (bitmap.width.toFloat() * bitmap.height.toFloat())
+            val centerXRatio = box.exactCenterX() / bitmap.width.toFloat()
+
+            val geometryMatches = isLikelyPassportGeometry(
+                faceCount = faces.size,
+                centerXRatio = centerXRatio,
+                headEulerAngleY = face.headEulerAngleY,
+                headEulerAngleZ = face.headEulerAngleZ,
+                faceWidthRatio = widthRatio,
+                faceAreaRatio = areaRatio,
+            )
+            if (!geometryMatches) return false
+
+            val borderStdDev = computeBorderColorStdDev(bitmap)
+            return borderStdDev < PASSPORT_UNIFORM_STDDEV_THRESHOLD
+        }
+
+        fun isLikelyPassportGeometry(
+            faceCount: Int,
+            centerXRatio: Float,
+            headEulerAngleY: Float,
+            headEulerAngleZ: Float,
+            faceWidthRatio: Float,
+            faceAreaRatio: Float,
+        ): Boolean {
+            if (faceCount != 1) return false
+            val centered = centerXRatio in 0.35f..0.65f
+            val straightOn = abs(headEulerAngleY) < 12f && abs(headEulerAngleZ) < 12f
+            val idProportion = faceWidthRatio >= 0.28f || faceAreaRatio >= 0.12f
+            return centered && straightOn && idProportion
+        }
+
+        fun computeBorderColorStdDev(bitmap: Bitmap): Double {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 4 || h <= 4) return 0.0
+
+            val pixels = ArrayList<Int>(128)
+            val topYMax = max(1, (h * 0.08f).toInt())
+            val cornerYMax = max(1, (h * 0.28f).toInt())
+            val leftXMax = max(1, (w * 0.18f).toInt())
+            val rightXMin = min(w - 1, (w * 0.82f).toInt())
+            val stepX = max(1, w / 24)
+            val stepY = max(1, h / 24)
+
+            // Top edge
+            var y = 0
+            while (y < topYMax) {
+                var x = 0
+                while (x < w) {
+                    pixels.add(bitmap.getPixel(x, y))
+                    x += stepX
+                }
+                y += stepY
+            }
+            // Top-left & top-right edges
+            y = topYMax
+            while (y < cornerYMax) {
+                var x = 0
+                while (x < leftXMax) {
+                    pixels.add(bitmap.getPixel(x, y))
+                    x += stepX
+                }
+                x = rightXMin
+                while (x < w) {
+                    pixels.add(bitmap.getPixel(x, y))
+                    x += stepX
+                }
+                y += stepY
+            }
+
+            if (pixels.isEmpty()) return 0.0
+            var sumR = 0.0
+            var sumG = 0.0
+            var sumB = 0.0
+            for (p in pixels) {
+                sumR += (p shr 16) and 0xFF
+                sumG += (p shr 8) and 0xFF
+                sumB += p and 0xFF
+            }
+            val n = pixels.size.toDouble()
+            val meanR = sumR / n
+            val meanG = sumG / n
+            val meanB = sumB / n
+
+            var sqDiffSum = 0.0
+            for (p in pixels) {
+                val dr = ((p shr 16) and 0xFF) - meanR
+                val dg = ((p shr 8) and 0xFF) - meanG
+                val db = (p and 0xFF) - meanB
+                sqDiffSum += (dr * dr + dg * dg + db * db) / 3.0
+            }
+            return sqrt(sqDiffSum / n)
         }
 
         fun computeAverageLuminance(bitmap: Bitmap): Double {
