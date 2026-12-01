@@ -257,4 +257,67 @@ class VibeClassifierTest {
             )
         )
     }
+
+    @Test
+    fun monitorAndScreenLabels_areDisqualifiedEvenWithFace() {
+        val monitorPhoto = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.85f,
+                labels = listOf(
+                    DetectedLabel("Monitor", 0.68f),
+                    DetectedLabel("Screen", 0.62f),
+                ),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 135.0,
+                hasCameraExif = true,
+            )
+        )
+        assertTrue(monitorPhoto.isClutter)
+        assertFalse(monitorPhoto.isVerifiedGoodVibe)
+        assertFalse("People" in monitorPhoto.aiTags)
+        assertNotNull(monitorPhoto.disqualificationReason)
+    }
+
+    @Test
+    fun noExifWeddingInvitationWithFaceAndEightChars_isDisqualified() {
+        val weddingInvite = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 2,
+                maxSmilingProbability = 0.90f,
+                labels = listOf(DetectedLabel("Person", 0.91f)),
+                relativePathOrBucket = "WhatsApp/Media/WhatsApp Images/",
+                averageLuminance = 190.0,
+                recognizedTextChars = 8,
+                recognizedTextBlocks = 1,
+                textAreaRatio = 0.02f,
+                hasCameraExif = false,
+            )
+        )
+        assertTrue(weddingInvite.isClutter)
+        assertFalse(weddingInvite.isVerifiedGoodVibe)
+        assertFalse("People" in weddingInvite.aiTags)
+        assertNotNull(weddingInvite.disqualificationReason)
+    }
+
+    @Test
+    fun realCameraPhotoWithExifAndMinorText_passesAsMemory() {
+        val realPhoto = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.89f,
+                labels = listOf(DetectedLabel("Person", 0.93f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 142.0,
+                recognizedTextChars = 8,
+                recognizedTextBlocks = 1,
+                textAreaRatio = 0.01f,
+                hasCameraExif = true,
+            )
+        )
+        assertFalse(realPhoto.isClutter)
+        assertTrue(realPhoto.isVerifiedGoodVibe)
+        assertTrue("People" in realPhoto.aiTags)
+        assertNull(realPhoto.disqualificationReason)
+    }
 }

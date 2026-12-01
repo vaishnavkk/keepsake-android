@@ -26,6 +26,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -45,6 +47,7 @@ data class VibeSignals(
     val recognizedTextBlocks: Int = 0,
     val textAreaRatio: Float = 0f,
     val isPassportPhoto: Boolean = false,
+    val hasCameraExif: Boolean = true,
 )
 
 data class VibeClassificationResult(
@@ -87,7 +90,8 @@ class VibeClassifier : AutoCloseable {
         relativePathOrBucket: String,
         isSuppressed: Boolean,
     ): VibeClassificationResult = withContext(Dispatchers.Default) {
-        val bitmap = loadDownsampledBitmap(context, uri, MAX_BITMAP_DIMENSION)
+        val hasCameraExif = readHasCameraExif(context, uri)
+        val stage1Bitmap = loadDownsampledBitmap(context, uri, STAGE1_BITMAP_DIMENSION)
             ?: return@withContext VibeClassificationResult(
                 aiTags = emptyList(),
                 vibeScore = 0f,
@@ -96,10 +100,36 @@ class VibeClassifier : AutoCloseable {
             )
 
         try {
-            classifyBitmap(bitmap, relativePathOrBucket, isSuppressed)
+            val stage1Signals = runStage1(
+                bitmap = stage1Bitmap,
+                relativePathOrBucket = relativePathOrBucket,
+                isSuppressed = isSuppressed,
+                hasCameraExif = hasCameraExif,
+            )
+
+            // Early exit: skip OCR completely if folder, label, luminance, or passport already disqualifies
+            if (hasStage1Disqualification(stage1Signals)) {
+                return@withContext evaluateSignals(stage1Signals)
+            }
+
+            // Stage 2: Targeted OCR on a sharper 720px bitmap only for photos that passed Stage 1
+            val ocrBitmap = loadDownsampledBitmap(context, uri, OCR_BITMAP_DIMENSION)
+            val finalSignals = if (ocrBitmap != null) {
+                try {
+                    runOcrIntoSignals(ocrBitmap, stage1Signals)
+                } finally {
+                    if (!ocrBitmap.isRecycled) {
+                        ocrBitmap.recycle()
+                    }
+                }
+            } else {
+                runOcrIntoSignals(stage1Bitmap, stage1Signals)
+            }
+
+            evaluateSignals(finalSignals)
         } finally {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
+            if (!stage1Bitmap.isRecycled) {
+                stage1Bitmap.recycle()
             }
         }
     }
@@ -108,11 +138,32 @@ class VibeClassifier : AutoCloseable {
         bitmap: Bitmap,
         relativePathOrBucket: String,
         isSuppressed: Boolean,
+        hasCameraExif: Boolean = true,
     ): VibeClassificationResult {
+        val stage1Signals = runStage1(
+            bitmap = bitmap,
+            relativePathOrBucket = relativePathOrBucket,
+            isSuppressed = isSuppressed,
+            hasCameraExif = hasCameraExif,
+        )
+        if (hasStage1Disqualification(stage1Signals)) {
+            return evaluateSignals(stage1Signals)
+        }
+        return evaluateSignals(runOcrIntoSignals(bitmap, stage1Signals))
+    }
+
+    private suspend fun runStage1(
+        bitmap: Bitmap,
+        relativePathOrBucket: String,
+        isSuppressed: Boolean,
+        hasCameraExif: Boolean,
+    ): VibeSignals = coroutineScope {
         val image = InputImage.fromBitmap(bitmap, 0)
-        val faces = awaitTask(faceDetector.process(image))
-        val rawLabels = awaitTask(imageLabeler.process(image))
-        val visionText = runCatching { awaitTask(textRecognizer.process(image)) }.getOrNull()
+        val facesDeferred = async { awaitTask(faceDetector.process(image)) }
+        val labelsDeferred = async { awaitTask(imageLabeler.process(image)) }
+
+        val faces = facesDeferred.await()
+        val rawLabels = labelsDeferred.await()
 
         val maxSmile = faces.mapNotNull { it.smilingProbability }
             .filter { it >= 0f }
@@ -120,6 +171,26 @@ class VibeClassifier : AutoCloseable {
 
         val detectedLabels = rawLabels.map { DetectedLabel(it.text, it.confidence) }
         val avgLuminance = computeAverageLuminance(bitmap)
+        val passportFlag = isLikelyPassportPhoto(bitmap, faces)
+
+        VibeSignals(
+            faceCount = faces.size,
+            maxSmilingProbability = maxSmile,
+            labels = detectedLabels,
+            relativePathOrBucket = relativePathOrBucket,
+            averageLuminance = avgLuminance,
+            isSuppressed = isSuppressed,
+            isPassportPhoto = passportFlag,
+            hasCameraExif = hasCameraExif,
+        )
+    }
+
+    private suspend fun runOcrIntoSignals(
+        bitmap: Bitmap,
+        baseSignals: VibeSignals,
+    ): VibeSignals {
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val visionText = runCatching { awaitTask(textRecognizer.process(image)) }.getOrNull()
 
         val imageArea = (bitmap.width * bitmap.height).coerceAtLeast(1).toFloat()
         val textChars = visionText?.text?.count { !it.isWhitespace() } ?: 0
@@ -129,21 +200,11 @@ class VibeClassifier : AutoCloseable {
             (box.width().coerceAtLeast(0) * box.height().coerceAtLeast(0))
         } ?: 0
         val textAreaRatio = (textBoxArea.toFloat() / imageArea).coerceIn(0f, 1f)
-        val passportFlag = isLikelyPassportPhoto(bitmap, faces)
 
-        return evaluateSignals(
-            VibeSignals(
-                faceCount = faces.size,
-                maxSmilingProbability = maxSmile,
-                labels = detectedLabels,
-                relativePathOrBucket = relativePathOrBucket,
-                averageLuminance = avgLuminance,
-                isSuppressed = isSuppressed,
-                recognizedTextChars = textChars,
-                recognizedTextBlocks = textBlocks,
-                textAreaRatio = textAreaRatio,
-                isPassportPhoto = passportFlag,
-            )
+        return baseSignals.copy(
+            recognizedTextChars = textChars,
+            recognizedTextBlocks = textBlocks,
+            textAreaRatio = textAreaRatio,
         )
     }
 
@@ -154,15 +215,19 @@ class VibeClassifier : AutoCloseable {
     }
 
     companion object {
-        const val MAX_BITMAP_DIMENSION = 512
+        const val STAGE1_BITMAP_DIMENSION = 384
+        const val OCR_BITMAP_DIMENSION = 720
+        const val MAX_BITMAP_DIMENSION = STAGE1_BITMAP_DIMENSION
         const val MIN_LABEL_CONFIDENCE = 0.65f
+        const val DISQUALIFIED_LABEL_MIN_CONFIDENCE = 0.55f
         const val MIN_SMILE_PROBABILITY = 0.70f
         const val VERIFIED_VIBE_THRESHOLD = 0.65f
         const val MIN_LUMINANCE = 18.0
         const val MAX_LUMINANCE = 245.0
-        const val MAX_TEXT_CHARS = 25
-        const val MAX_TEXT_BLOCKS = 3
-        const val MAX_TEXT_AREA_RATIO = 0.08f
+        const val MAX_TEXT_CHARS = 12
+        const val MAX_TEXT_CHARS_NO_EXIF = 6
+        const val MAX_TEXT_BLOCKS = 2
+        const val MAX_TEXT_AREA_RATIO = 0.04f
         const val PASSPORT_UNIFORM_STDDEV_THRESHOLD = 18.0
 
         private val DISQUALIFIED_FOLDER_KEYWORDS = listOf(
@@ -192,6 +257,27 @@ class VibeClassifier : AutoCloseable {
             "handwriting",
             "menu",
             "font",
+            "monitor",
+            "computer",
+            "laptop",
+            "screen",
+            "display",
+            "television",
+            "keyboard",
+            "electronics",
+            "graphic design",
+            "illustration",
+            "cartoon",
+            "drawing",
+            "flyer",
+            "brochure",
+            "magazine",
+            "newspaper",
+            "invitation",
+            "greeting card",
+            "signage",
+            "banner",
+            "calligraphy",
         )
 
         private val PEOPLE_KEYWORDS = listOf(
@@ -330,7 +416,7 @@ class VibeClassifier : AutoCloseable {
             val pathLower = signals.relativePathOrBucket.lowercase(Locale.US)
             val disqualifiedFolder = DISQUALIFIED_FOLDER_KEYWORDS.firstOrNull { pathLower.contains(it) }
             val disqualifiedLabel = signals.labels
-                .filter { it.confidence >= 0.45f }
+                .filter { it.confidence >= DISQUALIFIED_LABEL_MIN_CONFIDENCE }
                 .firstOrNull { lbl ->
                     val lower = lbl.text.lowercase(Locale.US)
                     DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
@@ -338,7 +424,8 @@ class VibeClassifier : AutoCloseable {
 
             val hasPosterOrTextClutter = signals.recognizedTextChars >= MAX_TEXT_CHARS ||
                 signals.recognizedTextBlocks >= MAX_TEXT_BLOCKS ||
-                signals.textAreaRatio >= MAX_TEXT_AREA_RATIO
+                signals.textAreaRatio >= MAX_TEXT_AREA_RATIO ||
+                (!signals.hasCameraExif && signals.recognizedTextChars >= MAX_TEXT_CHARS_NO_EXIF)
 
             val badLuminanceReason = when {
                 signals.averageLuminance < MIN_LUMINANCE -> "Pitch dark frame (luminance=${signals.averageLuminance.toInt()})"
@@ -373,6 +460,33 @@ class VibeClassifier : AutoCloseable {
                 disqualificationReason = disqualificationReason,
                 isClutter = isDisqualified,
             )
+        }
+
+        fun hasStage1Disqualification(signals: VibeSignals): Boolean {
+            if (signals.isSuppressed || signals.isPassportPhoto) return true
+            val pathLower = signals.relativePathOrBucket.lowercase(Locale.US)
+            if (DISQUALIFIED_FOLDER_KEYWORDS.any { pathLower.contains(it) }) return true
+            val hasBadLabel = signals.labels
+                .filter { it.confidence >= DISQUALIFIED_LABEL_MIN_CONFIDENCE }
+                .any { lbl ->
+                    val lower = lbl.text.lowercase(Locale.US)
+                    DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
+                }
+            if (hasBadLabel) return true
+            return signals.averageLuminance < MIN_LUMINANCE || signals.averageLuminance > MAX_LUMINANCE
+        }
+
+        fun readHasCameraExif(context: Context, uri: Uri): Boolean {
+            return try {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val exif = ExifInterface(stream)
+                    val make = exif.getAttribute(ExifInterface.TAG_MAKE)
+                    val model = exif.getAttribute(ExifInterface.TAG_MODEL)
+                    !make.isNullOrBlank() || !model.isNullOrBlank()
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
         }
 
         fun isLikelyPassportPhoto(bitmap: Bitmap, faces: List<Face>): Boolean {
