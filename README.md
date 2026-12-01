@@ -25,9 +25,11 @@ A minimalist, 100% on-device Android photo gallery that curates real memories an
 
 ## Screenshots
 
+> Add phone screenshots under `docs/screenshots/` and replace the placeholders below with `![Screen](docs/screenshots/<name>.png)`.
+
 | Gallery (Memories Only) | Albums | Lightbox | Settings |
 | :---: | :---: | :---: | :---: |
-| ![Gallery](docs/screenshots/gallery.png) | ![Albums](docs/screenshots/albums.png) | ![Lightbox](docs/screenshots/lightbox.png) | ![Settings](docs/screenshots/settings.png) |
+| *Screenshot pending*<br>`docs/screenshots/gallery.png` | *Screenshot pending*<br>`docs/screenshots/albums.png` | *Screenshot pending*<br>`docs/screenshots/lightbox.png` | *Screenshot pending*<br>`docs/screenshots/settings.png` |
 
 ---
 
