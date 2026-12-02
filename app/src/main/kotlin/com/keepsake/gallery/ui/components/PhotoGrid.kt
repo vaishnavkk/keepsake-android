@@ -23,6 +23,16 @@ import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoItem
 import com.keepsake.gallery.ui.theme.KeepsakeThemeTokens
 
+fun thumbSizeForColumns(gridColumns: Int): Int = when {
+    gridColumns <= 3 -> 320
+    gridColumns <= 5 -> 240
+    gridColumns <= 7 -> 160
+    else -> 112
+}
+
+fun thumbnailCacheKey(mediaStoreId: Long, gridColumns: Int): String =
+    "${mediaStoreId}_${thumbSizeForColumns(gridColumns)}"
+
 /**
  * High-performance square 1:1 archival tile with zero rounded corners,
  * flat drawing surface, strictly downsampled RGB_565 hardware thumbnails,
@@ -38,13 +48,9 @@ fun PhotoThumbnailTile(
 ) {
     val colors = KeepsakeThemeTokens.colors
     val context = LocalContext.current
-    val thumbSizePx = remember(gridColumns) {
-        when {
-            gridColumns <= 3 -> 320
-            gridColumns <= 5 -> 240
-            gridColumns <= 7 -> 160
-            else -> 112
-        }
+    val thumbSizePx = remember(gridColumns) { thumbSizeForColumns(gridColumns) }
+    val cacheKey = remember(photo.mediaStoreId, thumbSizePx) {
+        "${photo.mediaStoreId}_$thumbSizePx"
     }
 
     val colorFilter = remember(appliedPreset) {
@@ -65,8 +71,8 @@ fun PhotoThumbnailTile(
             .allowHardware(true)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCacheKey("${photo.mediaStoreId}_$thumbSizePx")
-            .diskCacheKey("${photo.mediaStoreId}_$thumbSizePx")
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
             .crossfade(false)
             .build()
     }

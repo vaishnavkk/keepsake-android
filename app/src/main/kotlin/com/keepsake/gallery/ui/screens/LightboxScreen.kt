@@ -2,6 +2,8 @@ package com.keepsake.gallery.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +58,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -75,7 +81,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Size
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.MediaStoreRepository
@@ -83,6 +93,7 @@ import com.keepsake.gallery.data.model.CustomAlbumSummary
 import com.keepsake.gallery.data.model.FilterPreset
 import com.keepsake.gallery.data.model.PhotoExif
 import com.keepsake.gallery.data.model.PhotoItem
+import com.keepsake.gallery.ui.components.thumbnailCacheKey
 import com.keepsake.gallery.ui.state.LightboxSession
 import com.keepsake.gallery.ui.theme.ExhibitionBlack
 import com.keepsake.gallery.ui.theme.ExhibitionCard
@@ -93,6 +104,7 @@ import com.keepsake.gallery.ui.theme.PlusJakartaSans
 @Composable
 fun LightboxScreen(
     session: LightboxSession,
+    gridColumns: Int = 3,
     selectedFilterByPhotoId: Map<Long, FilterPreset>,
     exifCache: Map<Long, PhotoExif>,
     customAlbums: List<CustomAlbumSummary>,
@@ -124,16 +136,27 @@ fun LightboxScreen(
         pageCount = { session.photos.size },
     )
 
-    // Always start in clean full-screen viewing mode (filters hidden) when Lightbox opens
+    // Clean full-screen viewing; single tap toggles top/bottom chrome
+    var showChrome by remember(session.sessionNonce) { mutableStateOf(true) }
     var showFiltersPanel by remember(session.sessionNonce) { mutableStateOf(false) }
     var isHoldingCompare by remember(session.sessionNonce) { mutableStateOf(false) }
     var showExifSheet by remember { mutableStateOf(false) }
     var showTagsSheet by remember { mutableStateOf(false) }
     var showAlbumSheet by remember { mutableStateOf(false) }
+    var isZoomed by remember(session.sessionNonce) { mutableStateOf(false) }
+    var dismissDragY by remember(session.sessionNonce) { mutableFloatStateOf(0f) }
+    val animatedDismissDragY by animateFloatAsState(
+        targetValue = dismissDragY,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+        label = "lightboxDismissDrag",
+    )
 
     LaunchedEffect(session.sessionNonce, targetPage) {
+        showChrome = true
         showFiltersPanel = false
         isHoldingCompare = false
+        isZoomed = false
+        dismissDragY = 0f
         if (pagerState.currentPage != targetPage && targetPage in session.photos.indices) {
             pagerState.scrollToPage(targetPage)
         }
@@ -145,107 +168,57 @@ fun LightboxScreen(
     val photoTags = tagsForPhoto(currentPhoto.id)
     val suppressed = isPhotoSuppressed(currentPhoto.id)
     val favorite = isPhotoFavorite(currentPhoto.id)
+    val context = LocalContext.current
 
     LaunchedEffect(currentPhoto.id) {
         onEnsureExif(currentPhoto)
     }
 
-    Column(
+    // Pre-load adjacent photos (currentPage - 1 and currentPage + 1) for instant swiping
+    LaunchedEffect(pagerState.currentPage, session.photos) {
+        val adjacentIndices = listOf(pagerState.currentPage - 1, pagerState.currentPage + 1)
+        for (idx in adjacentIndices) {
+            val adjPhoto = session.photos.getOrNull(idx) ?: continue
+            val preloadReq = ImageRequest.Builder(context)
+                .data(adjPhoto.uri)
+                .size(Size(2048, 2048))
+                .precision(Precision.INEXACT)
+                .bitmapConfig(android.graphics.Bitmap.Config.ARGB_8888)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .placeholderMemoryCacheKey(
+                    MemoryCache.Key(thumbnailCacheKey(adjPhoto.mediaStoreId, gridColumns))
+                )
+                .build()
+            context.imageLoader.enqueue(preloadReq)
+        }
+    }
+
+    val dragFraction = (kotlin.math.abs(animatedDismissDragY) / 500f).coerceIn(0f, 1f)
+    val backdropAlpha = (1f - dragFraction * 0.55f).coerceIn(0.45f, 1f)
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ExhibitionBlack)
+            .background(ExhibitionBlack.copy(alpha = backdropAlpha))
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Minimal Top Bar: Back, Date/Record, Favorite, Tags, Info, Not a Good Vibe
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            LightboxIconBtn(
-                icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "Close Lightbox",
-                highlighted = false,
-                onClick = onClose,
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "${pagerState.currentPage + 1} / ${session.photos.size}",
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.1.em,
-                    color = Color.White.copy(alpha = 0.55f),
-                )
-                Text(
-                    text = currentExif?.dateFormatted
-                        ?: MediaStoreRepository.formatTimestamp(currentPhoto.dateTakenMillis),
-                    fontFamily = PlusJakartaSans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LightboxIconBtn(
-                    icon = if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = "Favorite",
-                    highlighted = favorite,
-                    onClick = { onToggleFavorite(currentPhoto.id) },
-                )
-                LightboxIconBtn(
-                    icon = Icons.Outlined.Sell,
-                    contentDescription = "Tags",
-                    highlighted = photoTags.isNotEmpty(),
-                    onClick = { showTagsSheet = true },
-                )
-                LightboxIconBtn(
-                    icon = Icons.Outlined.Info,
-                    contentDescription = "Photo Info",
-                    highlighted = false,
-                    onClick = { showExifSheet = true },
-                )
-                LightboxIconBtn(
-                    icon = Icons.Outlined.VisibilityOff,
-                    contentDescription = "Not a good vibe",
-                    highlighted = suppressed,
-                    onClick = {
-                        if (suppressed) onRestorePhoto(currentPhoto.id)
-                        else onSuppressPhoto(currentPhoto.id)
-                    },
-                )
-            }
-        }
-
-        // Clean Full-Screen Swipeable Photo Stage
+        // Clean Full-Screen Swipeable Photo Stage (always fills screen, unobstructed when chrome hidden)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 8.dp),
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = animatedDismissDragY
+                    val s = 1f - dragFraction * 0.10f
+                    scaleX = s
+                    scaleY = s
+                },
             contentAlignment = Alignment.Center,
         ) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ExhibitionCard),
+                userScrollEnabled = !isZoomed,
+                modifier = Modifier.fillMaxSize(),
             ) { page ->
                 val photo = session.photos[page]
                 val pagePreset = selectedFilterByPhotoId[photo.id] ?: FilterPreset.ORIGINAL
@@ -257,18 +230,93 @@ fun LightboxScreen(
                 val colorFilter = remember(effectivePreset) {
                     effectivePreset.toColorMatrix()?.let { ColorFilter.colorMatrix(it) }
                 }
-                val context = LocalContext.current
-                val request = remember(photo.id) {
+                val request = remember(photo.id, gridColumns) {
                     ImageRequest.Builder(context)
                         .data(photo.uri)
-                        .size(Size.ORIGINAL)
+                        .size(Size(2048, 2048))
+                        .precision(Precision.INEXACT)
                         .bitmapConfig(android.graphics.Bitmap.Config.ARGB_8888)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .placeholderMemoryCacheKey(
+                            MemoryCache.Key(thumbnailCacheKey(photo.mediaStoreId, gridColumns))
+                        )
                         .crossfade(false)
                         .build()
                 }
 
+                var pageScale by remember(photo.id, session.sessionNonce) { mutableFloatStateOf(1f) }
+                var offsetX by remember(photo.id, session.sessionNonce) { mutableFloatStateOf(0f) }
+                var offsetY by remember(photo.id, session.sessionNonce) { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(pagerState.currentPage) {
+                    if (pagerState.currentPage != page && pageScale != 1f) {
+                        pageScale = 1f
+                        offsetX = 0f
+                        offsetY = 0f
+                    }
+                    if (pagerState.currentPage == page) {
+                        isZoomed = pageScale > 1.02f
+                    }
+                }
+
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(photo.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    showChrome = !showChrome
+                                    if (!showChrome) showFiltersPanel = false
+                                },
+                                onDoubleTap = {
+                                    if (pageScale > 1.05f) {
+                                        pageScale = 1f
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                        isZoomed = false
+                                    } else {
+                                        pageScale = 2.5f
+                                        isZoomed = true
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(photo.id) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (pageScale * zoom).coerceIn(1f, 4f)
+                                pageScale = nextScale
+                                isZoomed = nextScale > 1.02f
+                                if (nextScale > 1.02f) {
+                                    val maxOffset = (nextScale - 1f) * 450f
+                                    offsetX = (offsetX + pan.x).coerceIn(-maxOffset, maxOffset)
+                                    offsetY = (offsetY + pan.y).coerceIn(-maxOffset, maxOffset)
+                                } else {
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                }
+                            }
+                        }
+                        .then(
+                            if (pageScale <= 1.02f) {
+                                Modifier.pointerInput(photo.id) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = {
+                                            if (kotlin.math.abs(dismissDragY) > 180f) {
+                                                onClose()
+                                            } else {
+                                                dismissDragY = 0f
+                                            }
+                                        },
+                                        onDragCancel = { dismissDragY = 0f },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            dismissDragY = (dismissDragY + dragAmount).coerceAtLeast(0f)
+                                        },
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     AsyncImage(
@@ -276,7 +324,14 @@ fun LightboxScreen(
                         contentDescription = photo.displayName,
                         contentScale = ContentScale.Fit,
                         colorFilter = colorFilter,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = pageScale
+                                scaleY = pageScale
+                                translationX = offsetX
+                                translationY = offsetY
+                            },
                     )
                 }
             }
@@ -305,6 +360,90 @@ fun LightboxScreen(
                 }
             }
         }
+
+        // Minimal Top Bar: Back, Date/Counter, Favorite, Not a Good Vibe (auto-hides on single tap)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ExhibitionBlack.copy(alpha = 0.55f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                LightboxIconBtn(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Close Lightbox",
+                    highlighted = false,
+                    onClick = onClose,
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${session.photos.size}",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.1.em,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                    Text(
+                        text = currentExif?.dateFormatted
+                            ?: MediaStoreRepository.formatTimestamp(currentPhoto.dateTakenMillis),
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LightboxIconBtn(
+                        icon = if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        highlighted = favorite,
+                        onClick = { onToggleFavorite(currentPhoto.id) },
+                    )
+                    LightboxIconBtn(
+                        icon = Icons.Outlined.VisibilityOff,
+                        contentDescription = "Not a good vibe",
+                        highlighted = suppressed,
+                        onClick = {
+                            if (suppressed) onRestorePhoto(currentPhoto.id)
+                            else onSuppressPhoto(currentPhoto.id)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Bottom Chrome: Expandable Edit/Filters + Compact Action Bar (Add to Album, Edit/Filters)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ExhibitionBlack.copy(alpha = 0.68f)),
+            ) {
 
         // Expandable Edit / Filters Panel (hidden by default; shown ONLY when user taps Edit / Filters)
         androidx.compose.animation.AnimatedVisibility(
@@ -483,6 +622,8 @@ fun LightboxScreen(
                 onClick = { showFiltersPanel = !showFiltersPanel },
                 modifier = Modifier.weight(1f),
             )
+        }
+            }
         }
     }
 

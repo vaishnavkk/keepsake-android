@@ -16,8 +16,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -352,8 +355,10 @@ private fun KeepsakeRoot(
         // Full-Screen Dark Exhibition Lightbox
         AnimatedVisibility(
             visible = uiState.lightboxSession != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)) +
+                scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)),
+            exit = fadeOut(animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)) +
+                scaleOut(targetScale = 0.94f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)),
             modifier = Modifier.fillMaxSize(),
         ) {
             val session = uiState.lightboxSession
@@ -361,6 +366,7 @@ private fun KeepsakeRoot(
                 key(session.sessionNonce) {
                     LightboxScreen(
                         session = session,
+                        gridColumns = uiState.gridColumns,
                         selectedFilterByPhotoId = uiState.selectedFilterByPhotoId,
                         exifCache = uiState.exifCache,
                         customAlbums = uiState.customAlbums,

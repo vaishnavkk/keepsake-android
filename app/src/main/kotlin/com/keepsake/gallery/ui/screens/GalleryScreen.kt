@@ -189,7 +189,9 @@ fun GalleryScreen(
             return@LazyVerticalGrid
         }
 
-        if (uiState.showTagFilterBar) {
+        if (uiState.showTagFilterBar &&
+            (!uiState.memoriesOnlyEnabled || !uiState.activeFilterTag.equals(KeepsakeUiState.FILTER_ALL, ignoreCase = true))
+        ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "filter_bar") {
                 TagFilterBar(
                     uiState = uiState,
@@ -218,65 +220,33 @@ fun GalleryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Text(
+                    text = if (uiState.activeFilterTag.equals(KeepsakeUiState.FILTER_ALL, ignoreCase = true)) {
+                        "Library"
+                    } else {
+                        uiState.activeFilterTag
+                    },
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.02).em,
+                    color = colors.onSurface,
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (uiState.memoriesOnlyEnabled) colors.primary else colors.surfaceHigh)
+                        .clickable(onClick = onToggleMemoriesOnly)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (uiState.activeFilterTag.equals(KeepsakeUiState.FILTER_ALL, ignoreCase = true)) {
-                            "Library"
-                        } else {
-                            uiState.activeFilterTag
-                        },
+                        text = if (uiState.memoriesOnlyEnabled) "Memories Only" else "All Photos",
                         fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 17.sp,
-                        letterSpacing = (-0.02).em,
-                        color = colors.onSurface,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.04.em,
+                        color = if (uiState.memoriesOnlyEnabled) colors.onPrimary else colors.onSurfaceVariant,
                     )
-                    Text(
-                        text = "Device MediaStore",
-                        fontFamily = PlusJakartaSans,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (uiState.memoriesOnlyEnabled) colors.primary else colors.surfaceHigh)
-                            .clickable(onClick = onToggleMemoriesOnly)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (uiState.memoriesOnlyEnabled) "Memories Only" else "All Photos",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.04.em,
-                            color = if (uiState.memoriesOnlyEnabled) colors.onPrimary else colors.onSurfaceVariant,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surfaceHigh)
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "${filteredPhotos.size} FRAMES",
-                            fontFamily = PlusJakartaSans,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.08.em,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
