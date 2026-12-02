@@ -87,6 +87,12 @@ data class KeepsakeUiState(
             meta != null && (meta.updatedAt > 0L || meta.aiTags.isNotEmpty() || meta.vibeScore > 0f || meta.isVerifiedGoodVibe)
         }
 
+    val crossVerifiedPhotosCount: Int
+        get() = allPhotos.count { photo ->
+            val meta = photoMetaById[photo.id]
+            meta != null && meta.verificationState != PhotoMetaEntity.VERIFICATION_UNVERIFIED
+        }
+
     val reminderTimeLabel: String
         get() = ReminderPreferences.formatTimeLabel(reminderHour, reminderMinute)
 

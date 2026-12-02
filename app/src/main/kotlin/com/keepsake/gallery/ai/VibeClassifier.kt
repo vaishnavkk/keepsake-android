@@ -73,6 +73,15 @@ class VibeClassifier : AutoCloseable {
         FaceDetection.getClient(options)
     }
 
+    private val accurateFaceDetector: FaceDetector by lazy {
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+            .setMinFaceSize(0.06f)
+            .build()
+        FaceDetection.getClient(options)
+    }
+
     private val imageLabeler: ImageLabeler by lazy {
         val options = ImageLabelerOptions.Builder()
             .setConfidenceThreshold(0.45f)
@@ -152,14 +161,107 @@ class VibeClassifier : AutoCloseable {
         return evaluateSignals(runOcrIntoSignals(bitmap, stage1Signals))
     }
 
+    /**
+     * Pass-2 Audit (False-Positive Gate): re-checks accepted front-page photos using higher-res
+     * 768px OCR and strict food/fruit/poster allowlist checks.
+     */
+    suspend fun auditAcceptedPhoto(
+        context: Context,
+        uri: Uri,
+        relativePathOrBucket: String,
+        isSuppressed: Boolean,
+    ): VibeClassificationResult = withContext(Dispatchers.Default) {
+        val hasCameraExif = readHasCameraExif(context, uri)
+        val stage1Bitmap = loadDownsampledBitmap(context, uri, STAGE1_BITMAP_DIMENSION)
+            ?: return@withContext VibeClassificationResult(
+                aiTags = emptyList(),
+                vibeScore = 0f,
+                isVerifiedGoodVibe = false,
+                disqualificationReason = "Unable to decode bitmap",
+                isClutter = true,
+            )
+
+        try {
+            val stage1Signals = runStage1(
+                bitmap = stage1Bitmap,
+                relativePathOrBucket = relativePathOrBucket,
+                isSuppressed = isSuppressed,
+                hasCameraExif = hasCameraExif,
+            )
+            if (hasStage1Disqualification(stage1Signals)) {
+                return@withContext evaluateSignals(stage1Signals)
+            }
+
+            val ocrBitmap = loadDownsampledBitmap(context, uri, AUDIT_OCR_DIMENSION)
+            val finalSignals = if (ocrBitmap != null) {
+                try {
+                    runOcrIntoSignals(ocrBitmap, stage1Signals)
+                } finally {
+                    if (!ocrBitmap.isRecycled) ocrBitmap.recycle()
+                }
+            } else {
+                runOcrIntoSignals(stage1Bitmap, stage1Signals)
+            }
+            evaluateSignals(finalSignals)
+        } finally {
+            if (!stage1Bitmap.isRecycled) stage1Bitmap.recycle()
+        }
+    }
+
+    /**
+     * Pass-2 Audit (False-Negative Rescue): re-checks rejected camera-EXIF photos at 640px using
+     * FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE + animal/landscape allowlist checks.
+     */
+    suspend fun auditRejectedCameraPhoto(
+        context: Context,
+        uri: Uri,
+        relativePathOrBucket: String,
+        isSuppressed: Boolean,
+    ): VibeClassificationResult? = withContext(Dispatchers.Default) {
+        if (isSuppressed) return@withContext null
+        val hasCameraExif = readHasCameraExif(context, uri)
+        if (!hasCameraExif) return@withContext null
+
+        val rescueBitmap = loadDownsampledBitmap(context, uri, AUDIT_RESCUE_DIMENSION)
+            ?: return@withContext null
+
+        try {
+            val stage1Signals = runStage1(
+                bitmap = rescueBitmap,
+                relativePathOrBucket = relativePathOrBucket,
+                isSuppressed = false,
+                hasCameraExif = true,
+                detector = accurateFaceDetector,
+            )
+            if (hasStage1Disqualification(stage1Signals)) {
+                return@withContext evaluateSignals(stage1Signals)
+            }
+
+            val ocrBitmap = loadDownsampledBitmap(context, uri, AUDIT_OCR_DIMENSION)
+            val finalSignals = if (ocrBitmap != null) {
+                try {
+                    runOcrIntoSignals(ocrBitmap, stage1Signals)
+                } finally {
+                    if (!ocrBitmap.isRecycled) ocrBitmap.recycle()
+                }
+            } else {
+                runOcrIntoSignals(rescueBitmap, stage1Signals)
+            }
+            evaluateSignals(finalSignals)
+        } finally {
+            if (!rescueBitmap.isRecycled) rescueBitmap.recycle()
+        }
+    }
+
     private suspend fun runStage1(
         bitmap: Bitmap,
         relativePathOrBucket: String,
         isSuppressed: Boolean,
         hasCameraExif: Boolean,
+        detector: FaceDetector = faceDetector,
     ): VibeSignals = coroutineScope {
         val image = InputImage.fromBitmap(bitmap, 0)
-        val facesDeferred = async { awaitTask(faceDetector.process(image)) }
+        val facesDeferred = async { awaitTask(detector.process(image)) }
         val labelsDeferred = async { awaitTask(imageLabeler.process(image)) }
 
         val faces = facesDeferred.await()
@@ -210,6 +312,7 @@ class VibeClassifier : AutoCloseable {
 
     override fun close() {
         runCatching { faceDetector.close() }
+        runCatching { accurateFaceDetector.close() }
         runCatching { imageLabeler.close() }
         runCatching { textRecognizer.close() }
     }
@@ -217,15 +320,19 @@ class VibeClassifier : AutoCloseable {
     companion object {
         const val STAGE1_BITMAP_DIMENSION = 384
         const val OCR_BITMAP_DIMENSION = 720
+        const val AUDIT_OCR_DIMENSION = 768
+        const val AUDIT_RESCUE_DIMENSION = 640
         const val MAX_BITMAP_DIMENSION = STAGE1_BITMAP_DIMENSION
         const val MIN_LABEL_CONFIDENCE = 0.65f
+        const val ANIMAL_ALLOWLIST_CONFIDENCE = 0.72f
+        const val LANDSCAPE_ALLOWLIST_CONFIDENCE = 0.75f
         const val DISQUALIFIED_LABEL_MIN_CONFIDENCE = 0.55f
         const val MIN_SMILE_PROBABILITY = 0.70f
         const val VERIFIED_VIBE_THRESHOLD = 0.65f
         const val MIN_LUMINANCE = 18.0
         const val MAX_LUMINANCE = 245.0
-        const val MAX_TEXT_CHARS = 12
-        const val MAX_TEXT_CHARS_NO_EXIF = 6
+        const val MAX_TEXT_CHARS = 10
+        const val MAX_TEXT_CHARS_NO_EXIF = 5
         const val MAX_TEXT_BLOCKS = 2
         const val MAX_TEXT_AREA_RATIO = 0.04f
         const val PASSPORT_UNIFORM_STDDEV_THRESHOLD = 18.0
@@ -278,6 +385,59 @@ class VibeClassifier : AutoCloseable {
             "signage",
             "banner",
             "calligraphy",
+            "advertisement",
+        )
+
+        private val NON_FACE_DISQUALIFIED_LABEL_KEYWORDS = listOf(
+            "fruit",
+            "food",
+            "vegetable",
+            "dish",
+            "meal",
+            "drink",
+            "beverage",
+            "flower",
+            "plant",
+            "houseplant",
+            "product",
+            "toy",
+            "poster",
+            "advertisement",
+            "screenshot",
+            "text",
+            "document",
+            "monitor",
+            "invitation",
+            "produce",
+            "snack",
+            "dessert",
+        )
+
+        private val STRICT_ANIMAL_ALLOWLIST_KEYWORDS = listOf(
+            "dog",
+            "cat",
+            "pet",
+            "bird",
+            "wildlife",
+            "animal",
+            "puppy",
+            "kitten",
+        )
+
+        private val STRICT_LANDSCAPE_ALLOWLIST_KEYWORDS = listOf(
+            "mountain",
+            "beach",
+            "sunset",
+            "ocean",
+            "forest",
+            "valley",
+            "landscape",
+            "sunrise",
+            "sea",
+            "lake",
+            "river",
+            "coast",
+            "nature",
         )
 
         private val PEOPLE_KEYWORDS = listOf(
@@ -341,7 +501,6 @@ class VibeClassifier : AutoCloseable {
 
         private val HAPPY_BOOST_KEYWORDS = listOf(
             "celebration",
-            "food",
             "vacation",
             "pet",
             "dog",
@@ -350,13 +509,10 @@ class VibeClassifier : AutoCloseable {
             "party",
             "holiday",
             "festival",
-            "cake",
             "travel",
             "picnic",
             "smile",
             "concert",
-            "flower",
-            "garden",
         )
 
         /**
@@ -367,12 +523,15 @@ class VibeClassifier : AutoCloseable {
             var vibeScore = 0f
 
             // Stage 1A: Face Detection signals
+            val hasConfirmedFace = signals.faceCount >= 1
             if (signals.faceCount == 1) {
                 tags.add("Solo")
                 tags.add("People")
+                vibeScore = max(vibeScore, VERIFIED_VIBE_THRESHOLD)
             } else if (signals.faceCount >= 2) {
                 tags.add("Friends")
                 tags.add("People")
+                vibeScore = max(vibeScore, VERIFIED_VIBE_THRESHOLD)
             }
 
             if (signals.maxSmilingProbability >= MIN_SMILE_PROBABILITY) {
@@ -384,27 +543,41 @@ class VibeClassifier : AutoCloseable {
                 vibeScore = max(vibeScore, signals.maxSmilingProbability * 0.75f)
             }
 
-            // Stage 1B: Image Labeling signals (confidence >= 0.65f for category mapping)
+            // Stage 1B: Strict Allowlist & Image Labeling signals
+            val hasConfirmedAnimal = signals.labels.any { lbl ->
+                lbl.confidence >= ANIMAL_ALLOWLIST_CONFIDENCE &&
+                    STRICT_ANIMAL_ALLOWLIST_KEYWORDS.any { lbl.text.lowercase(Locale.US).contains(it) }
+            }
+            val hasConfirmedLandscape = signals.labels.any { lbl ->
+                lbl.confidence >= LANDSCAPE_ALLOWLIST_CONFIDENCE &&
+                    STRICT_LANDSCAPE_ALLOWLIST_KEYWORDS.any { lbl.text.lowercase(Locale.US).contains(it) }
+            }
+
             val confidentLabels = signals.labels.filter { it.confidence >= MIN_LABEL_CONFIDENCE }
             for (label in confidentLabels) {
                 val lower = label.text.lowercase(Locale.US)
-                if (PEOPLE_KEYWORDS.any { lower.contains(it) }) {
+                if (PEOPLE_KEYWORDS.any { lower.contains(it) } && hasConfirmedFace) {
                     tags.add("People")
-                    vibeScore = max(vibeScore, min(0.64f, label.confidence * 0.72f))
                 }
-                if (ANIMAL_KEYWORDS.any { lower.contains(it) }) {
+                if (label.confidence >= ANIMAL_ALLOWLIST_CONFIDENCE &&
+                    STRICT_ANIMAL_ALLOWLIST_KEYWORDS.any { lower.contains(it) }
+                ) {
                     tags.add("Animals")
-                    vibeScore = max(vibeScore, min(0.70f, label.confidence * 0.78f))
+                    vibeScore = max(vibeScore, min(0.76f, label.confidence * 0.92f))
                 }
-                if (LANDSCAPE_KEYWORDS.any { lower.contains(it) }) {
+                if (label.confidence >= LANDSCAPE_ALLOWLIST_CONFIDENCE &&
+                    STRICT_LANDSCAPE_ALLOWLIST_KEYWORDS.any { lower.contains(it) }
+                ) {
                     tags.add("Landscape")
-                    vibeScore = max(vibeScore, min(0.62f, label.confidence * 0.7f))
+                    vibeScore = max(vibeScore, min(0.74f, label.confidence * 0.88f))
                 }
                 if (ABSTRACT_KEYWORDS.any { lower.contains(it) }) {
                     tags.add("Abstract")
                     vibeScore = max(vibeScore, min(0.50f, label.confidence * 0.6f))
                 }
-                if (HAPPY_BOOST_KEYWORDS.any { lower.contains(it) }) {
+                if (HAPPY_BOOST_KEYWORDS.any { lower.contains(it) } &&
+                    (hasConfirmedFace || hasConfirmedAnimal || hasConfirmedLandscape)
+                ) {
                     val sceneBoost = (0.65f + (label.confidence - MIN_LABEL_CONFIDENCE) * 0.80f)
                         .coerceIn(0.65f, 0.95f)
                     vibeScore = max(vibeScore, sceneBoost)
@@ -412,7 +585,7 @@ class VibeClassifier : AutoCloseable {
                 }
             }
 
-            // Stage 2: Cross-Verification Gate (Disqualify non-memories & poor exposure)
+            // Stage 2: Cross-Verification Gate (Strict allowlist + disqualify non-memories & poor exposure)
             val pathLower = signals.relativePathOrBucket.lowercase(Locale.US)
             val disqualifiedFolder = DISQUALIFIED_FOLDER_KEYWORDS.firstOrNull { pathLower.contains(it) }
             val disqualifiedLabel = signals.labels
@@ -421,6 +594,18 @@ class VibeClassifier : AutoCloseable {
                     val lower = lbl.text.lowercase(Locale.US)
                     DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
                 }
+            val nonFaceDisqualifiedLabel = if (!hasConfirmedFace) {
+                signals.labels
+                    .filter { it.confidence >= DISQUALIFIED_LABEL_MIN_CONFIDENCE }
+                    .firstOrNull { lbl ->
+                        val lower = lbl.text.lowercase(Locale.US)
+                        NON_FACE_DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
+                    }
+            } else {
+                null
+            }
+
+            val passesAllowlist = hasConfirmedFace || hasConfirmedAnimal || hasConfirmedLandscape
 
             val hasPosterOrTextClutter = signals.recognizedTextChars >= MAX_TEXT_CHARS ||
                 signals.recognizedTextBlocks >= MAX_TEXT_BLOCKS ||
@@ -439,6 +624,8 @@ class VibeClassifier : AutoCloseable {
                 hasPosterOrTextClutter -> "Text/poster clutter (chars=${signals.recognizedTextChars}, blocks=${signals.recognizedTextBlocks})"
                 signals.isPassportPhoto -> "Passport/ID portrait"
                 disqualifiedLabel != null -> "Non-memory content (${disqualifiedLabel.text})"
+                nonFaceDisqualifiedLabel != null -> "Non-memory object/food (${nonFaceDisqualifiedLabel.text})"
+                !passesAllowlist -> "Not a people, animal, or landscape memory"
                 badLuminanceReason != null -> badLuminanceReason
                 else -> null
             }
@@ -449,6 +636,8 @@ class VibeClassifier : AutoCloseable {
                 tags.remove("People")
                 tags.remove("Solo")
                 tags.remove("Friends")
+                tags.remove("Animals")
+                tags.remove("Landscape")
             }
 
             val verified = !isDisqualified && vibeScore >= VERIFIED_VIBE_THRESHOLD
@@ -470,9 +659,22 @@ class VibeClassifier : AutoCloseable {
                 .filter { it.confidence >= DISQUALIFIED_LABEL_MIN_CONFIDENCE }
                 .any { lbl ->
                     val lower = lbl.text.lowercase(Locale.US)
-                    DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) }
+                    DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) } ||
+                        (signals.faceCount == 0 && NON_FACE_DISQUALIFIED_LABEL_KEYWORDS.any { lower.contains(it) })
                 }
             if (hasBadLabel) return true
+
+            val hasConfirmedFace = signals.faceCount >= 1
+            val hasConfirmedAnimal = signals.labels.any { lbl ->
+                lbl.confidence >= ANIMAL_ALLOWLIST_CONFIDENCE &&
+                    STRICT_ANIMAL_ALLOWLIST_KEYWORDS.any { lbl.text.lowercase(Locale.US).contains(it) }
+            }
+            val hasConfirmedLandscape = signals.labels.any { lbl ->
+                lbl.confidence >= LANDSCAPE_ALLOWLIST_CONFIDENCE &&
+                    STRICT_LANDSCAPE_ALLOWLIST_KEYWORDS.any { lbl.text.lowercase(Locale.US).contains(it) }
+            }
+            if (!hasConfirmedFace && !hasConfirmedAnimal && !hasConfirmedLandscape) return true
+
             return signals.averageLuminance < MIN_LUMINANCE || signals.averageLuminance > MAX_LUMINANCE
         }
 

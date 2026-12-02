@@ -113,6 +113,8 @@ class VibeIndexingWorker(
             classifier.close()
         }
 
+        VibeVerificationWorker.enqueueAfterPass1(applicationContext)
+
         return Result.success(
             workDataOf(
                 KEY_PROCESSED to processed,
@@ -122,7 +124,7 @@ class VibeIndexingWorker(
     }
 
     companion object {
-        const val CLASSIFIER_VERSION = 3
+        const val CLASSIFIER_VERSION = 4
         const val PERIODIC_WORK_NAME = "keepsake_periodic_vibe_indexing"
         const val IMMEDIATE_WORK_NAME = "keepsake_immediate_vibe_scan"
         const val KEY_PROCESSED = "processed"

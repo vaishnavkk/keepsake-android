@@ -450,6 +450,7 @@ fun SettingsScreen(
         item(key = "prefs_ai_curation") {
             val totalPhotos = uiState.allPhotos.size
             val analyzedPhotos = uiState.analyzedPhotosCount.coerceAtMost(totalPhotos)
+            val crossVerifiedPhotos = uiState.crossVerifiedPhotosCount.coerceAtMost(totalPhotos)
             val progressFraction = if (totalPhotos > 0) {
                 (analyzedPhotos.toFloat() / totalPhotos.toFloat()).coerceIn(0f, 1f)
             } else {
@@ -478,7 +479,7 @@ fun SettingsScreen(
                                     "Analyzing photos on device..."
                                 }
                             } else {
-                                "$analyzedPhotos / $totalPhotos photos analyzed"
+                                "$analyzedPhotos / $totalPhotos analyzed · $crossVerifiedPhotos cross-verified"
                             },
                             fontFamily = PlusJakartaSans,
                             fontWeight = FontWeight.SemiBold,

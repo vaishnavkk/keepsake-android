@@ -193,15 +193,22 @@ class KeepsakeRepository(
         aiTags: List<String>,
         vibeScore: Float,
         isVerifiedGoodVibe: Boolean,
+        verificationState: Int = PhotoMetaEntity.VERIFICATION_UNVERIFIED,
     ) {
         val now = System.currentTimeMillis()
         val current = photoMetaDao.getMeta(mediaStoreId)
         val isSuppressed = current?.isSuppressed == true
         val safeVerified = if (isSuppressed) false else isVerifiedGoodVibe
+        val safeVerificationState = if (isSuppressed) {
+            PhotoMetaEntity.VERIFICATION_REJECT
+        } else {
+            verificationState
+        }
         val nextMeta = (current ?: PhotoMetaEntity(mediaStoreId = mediaStoreId)).copy(
             aiTags = formatTags(aiTags),
             vibeScore = vibeScore,
             isVerifiedGoodVibe = safeVerified,
+            verificationState = safeVerificationState,
             updatedAt = now,
         )
         photoMetaDao.upsertMeta(nextMeta)
@@ -253,6 +260,9 @@ class KeepsakeRepository(
             "happy",
         )
         const val REMINDER_COOLDOWN_MS = 14L * 24L * 60L * 60L * 1000L
+        const val THROWBACK_MIN_AGE_MS = 14L * 24L * 60L * 60L * 1000L
+        const val THROWBACK_PREFERRED_AGE_MS = 30L * 24L * 60L * 60L * 1000L
+        const val THROWBACK_ONE_YEAR_MS = 365L * 24L * 60L * 60L * 1000L
 
         fun parseTags(csv: String?): List<String> {
             if (csv.isNullOrBlank()) return emptyList()
@@ -372,21 +382,50 @@ class KeepsakeRepository(
             metaById: Map<Long, PhotoMetaEntity>,
             nowMillis: Long,
         ): PhotoItem? {
-            val eligible = photos.filter { metaById[it.id]?.isSuppressed != true }
-            if (eligible.isEmpty()) return null
+            // Strictly enforce throwback-only: at least 14 days older than nowMillis
+            val throwbackPhotos = photos.filter { photo ->
+                val meta = metaById[photo.id]
+                val effectiveTs = if (photo.dateTakenMillis > 0L) {
+                    photo.dateTakenMillis
+                } else {
+                    photo.dateAddedSeconds * 1000L
+                }
+                val ageMs = nowMillis - effectiveTs
+                meta?.isSuppressed != true &&
+                    meta?.isVerifiedGoodVibe == true &&
+                    meta.verificationState != PhotoMetaEntity.VERIFICATION_REJECT &&
+                    effectiveTs > 0L &&
+                    ageMs >= THROWBACK_MIN_AGE_MS
+            }
+            if (throwbackPhotos.isEmpty()) return null
 
-            val verifiedPool = eligible.filter { metaById[it.id]?.isVerifiedGoodVibe == true }
-            val priorityPool = if (verifiedPool.isNotEmpty()) verifiedPool else eligible
+            // Prefer Pass-2 VERIFIED_PASS; only fall back to Pass-1 VERIFIED_UNVERIFIED if Pass-2 hasn't finished
+            val pass2Verified = throwbackPhotos.filter {
+                metaById[it.id]?.verificationState == PhotoMetaEntity.VERIFICATION_PASS
+            }
+            val verifiedPool = if (pass2Verified.isNotEmpty()) pass2Verified else throwbackPhotos
 
-            val outsideCooldown = priorityPool.filter { photo ->
+            // Prefer 30+ days old (and ~1 year throwback) when available
+            val olderMemories = verifiedPool.filter { photo ->
+                val effectiveTs = if (photo.dateTakenMillis > 0L) photo.dateTakenMillis else photo.dateAddedSeconds * 1000L
+                (nowMillis - effectiveTs) >= THROWBACK_PREFERRED_AGE_MS
+            }
+            val agePrioritizedPool = if (olderMemories.isNotEmpty()) olderMemories else verifiedPool
+
+            val outsideCooldown = agePrioritizedPool.filter { photo ->
                 val last = metaById[photo.id]?.lastRemindedAt ?: 0L
                 last == 0L || (nowMillis - last) >= REMINDER_COOLDOWN_MS
             }
-            val candidatePool = if (outsideCooldown.isNotEmpty()) outsideCooldown else priorityPool
+            val candidatePool = if (outsideCooldown.isNotEmpty()) outsideCooldown else agePrioritizedPool
 
             return candidatePool.minWithOrNull(
                 compareBy<PhotoItem>(
                     { metaById[it.id]?.lastRemindedAt ?: 0L },
+                    { photo ->
+                        val effectiveTs = if (photo.dateTakenMillis > 0L) photo.dateTakenMillis else photo.dateAddedSeconds * 1000L
+                        val ageMs = nowMillis - effectiveTs
+                        if (ageMs >= THROWBACK_ONE_YEAR_MS) 0 else 1
+                    },
                     { -(metaById[it.id]?.vibeScore ?: 0f) },
                 )
             )

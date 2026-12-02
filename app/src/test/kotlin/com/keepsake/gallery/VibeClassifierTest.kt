@@ -320,4 +320,90 @@ class VibeClassifierTest {
         assertTrue("People" in realPhoto.aiTags)
         assertNull(realPhoto.disqualificationReason)
     }
+
+    @Test
+    fun fruitFoodAndNonAllowlistObjects_areRejectedFromMemoriesOnly() {
+        val fruitPhoto = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 0,
+                maxSmilingProbability = -1f,
+                labels = listOf(
+                    DetectedLabel("Fruit", 0.91f),
+                    DetectedLabel("Food", 0.87f),
+                ),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 155.0,
+                hasCameraExif = true,
+            )
+        )
+        assertTrue(fruitPhoto.isClutter)
+        assertFalse(fruitPhoto.isVerifiedGoodVibe)
+        assertFalse(
+            KeepsakeRepository.isMemoryFrontPageEligible(
+                PhotoMetaEntity(
+                    mediaStoreId = 10L,
+                    aiTags = fruitPhoto.aiTags.joinToString(","),
+                    vibeScore = fruitPhoto.vibeScore,
+                    isVerifiedGoodVibe = fruitPhoto.isVerifiedGoodVibe,
+                    updatedAt = 1000L,
+                )
+            )
+        )
+
+        val unlabelledObject = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 0,
+                maxSmilingProbability = -1f,
+                labels = listOf(DetectedLabel("Tableware", 0.84f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 140.0,
+                hasCameraExif = true,
+            )
+        )
+        assertTrue(unlabelledObject.isClutter)
+        assertFalse(unlabelledObject.isVerifiedGoodVibe)
+    }
+
+    @Test
+    fun rejectedCameraPhotoWithAccuratePass2Face_isRescuedToFrontPage() {
+        // Pass 1 (384px fast) missed a small/angled face
+        val pass1Rejected = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 0,
+                maxSmilingProbability = -1f,
+                labels = listOf(DetectedLabel("Room", 0.72f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 110.0,
+                hasCameraExif = true,
+            )
+        )
+        assertFalse(pass1Rejected.isVerifiedGoodVibe)
+
+        // Pass 2 (640px ACCURATE) detects the real face -> rescued & marked VERIFICATION_PASS
+        val pass2Rescued = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.55f,
+                labels = listOf(DetectedLabel("Person", 0.85f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 110.0,
+                hasCameraExif = true,
+            )
+        )
+        assertFalse(pass2Rescued.isClutter)
+        assertTrue(pass2Rescued.isVerifiedGoodVibe)
+        assertTrue("People" in pass2Rescued.aiTags)
+        assertTrue(
+            KeepsakeRepository.isMemoryFrontPageEligible(
+                PhotoMetaEntity(
+                    mediaStoreId = 11L,
+                    aiTags = pass2Rescued.aiTags.joinToString(","),
+                    vibeScore = pass2Rescued.vibeScore,
+                    isVerifiedGoodVibe = pass2Rescued.isVerifiedGoodVibe,
+                    verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+                    updatedAt = 2000L,
+                )
+            )
+        )
+    }
 }

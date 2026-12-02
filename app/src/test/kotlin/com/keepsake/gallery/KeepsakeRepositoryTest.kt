@@ -198,6 +198,52 @@ class KeepsakeRepositoryTest {
         assertEquals(nextDay, photoMetaDao.getMeta(105L)?.lastRemindedAt)
     }
 
+    @Test
+    fun selectReminderPhoto_skipsRecentPhotosAndPicksOlderVerifiedThrowback() = runTest {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val now = 1_800_000_000_000L
+
+        val recent5Days = samplePhoto(201L).copy(dateTakenMillis = now - 5 * dayMs)
+        val recent13Days = samplePhoto(202L).copy(dateTakenMillis = now - 13 * dayMs)
+        val throwback45Days = samplePhoto(203L).copy(dateTakenMillis = now - 45 * dayMs)
+
+        repository.saveAiClassification(
+            mediaStoreId = 201L,
+            aiTags = listOf("People", "Happy"),
+            vibeScore = 0.98f,
+            isVerifiedGoodVibe = true,
+            verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+        )
+        repository.saveAiClassification(
+            mediaStoreId = 202L,
+            aiTags = listOf("People", "Happy"),
+            vibeScore = 0.96f,
+            isVerifiedGoodVibe = true,
+            verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+        )
+        repository.saveAiClassification(
+            mediaStoreId = 203L,
+            aiTags = listOf("Landscape"),
+            vibeScore = 0.72f,
+            isVerifiedGoodVibe = true,
+            verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+        )
+
+        // Only < 14 day photos -> must return null
+        val tooRecentOnly = repository.selectReminderPhoto(
+            nowMillis = now,
+            availablePhotos = listOf(recent5Days, recent13Days),
+        )
+        assertNull(tooRecentOnly)
+
+        // With 45-day throwback present -> skips 5-day and 13-day photos and picks 203L
+        val selected = repository.selectReminderPhoto(
+            nowMillis = now,
+            availablePhotos = listOf(recent5Days, recent13Days, throwback45Days),
+        )
+        assertEquals(203L, selected?.id)
+    }
+
     private fun samplePhoto(id: Long) = PhotoItem(
         id = id,
         uriString = "content://media/external/images/media/$id",

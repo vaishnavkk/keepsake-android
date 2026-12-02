@@ -17,7 +17,14 @@ data class PhotoMetaEntity(
     val isFavorite: Boolean = false,
     val lastRemindedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis(),
-)
+    val verificationState: Int = VERIFICATION_UNVERIFIED,
+) {
+    companion object {
+        const val VERIFICATION_UNVERIFIED = 0
+        const val VERIFICATION_PASS = 1
+        const val VERIFICATION_REJECT = 2
+    }
+}
 
 @Entity(tableName = "custom_albums")
 data class CustomAlbumEntity(

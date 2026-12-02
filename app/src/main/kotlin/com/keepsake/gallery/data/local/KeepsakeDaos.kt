@@ -33,7 +33,7 @@ interface PhotoMetaDao {
     @Query("UPDATE photo_meta SET userTags = :userTags, updatedAt = :updatedAt WHERE mediaStoreId = :mediaStoreId")
     suspend fun updateUserTags(mediaStoreId: Long, userTags: String, updatedAt: Long)
 
-    @Query("UPDATE photo_meta SET updatedAt = 0")
+    @Query("UPDATE photo_meta SET updatedAt = 0, verificationState = 0")
     suspend fun resetAllUpdatedTimestamps()
 }
 
