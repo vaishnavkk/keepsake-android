@@ -406,4 +406,34 @@ class VibeClassifierTest {
             )
         )
     }
+
+    @Test
+    fun blurryPocketShot_receivesLowerVibeScoreThanSharpCandid() {
+        val sharp = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.86f,
+                labels = listOf(DetectedLabel("Person", 0.90f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 135.0,
+                hasCameraExif = true,
+                sharpnessVariance = 180.0,
+            )
+        )
+        val blurry = VibeClassifier.evaluateSignals(
+            VibeSignals(
+                faceCount = 1,
+                maxSmilingProbability = 0.86f,
+                labels = listOf(DetectedLabel("Person", 0.90f)),
+                relativePathOrBucket = "DCIM/Camera/",
+                averageLuminance = 135.0,
+                hasCameraExif = true,
+                sharpnessVariance = 6.0,
+            )
+        )
+
+        assertTrue(sharp.isVerifiedGoodVibe)
+        assertTrue(blurry.vibeScore < sharp.vibeScore)
+        assertFalse(blurry.isVerifiedGoodVibe)
+    }
 }

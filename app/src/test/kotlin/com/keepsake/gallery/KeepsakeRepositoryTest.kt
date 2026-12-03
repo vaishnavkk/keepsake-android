@@ -244,6 +244,74 @@ class KeepsakeRepositoryTest {
         assertEquals(203L, selected?.id)
     }
 
+    @Test
+    fun randomRefinementBatch_prioritizesBorderlineAndUnverifiedAndPreservesUserCuration() = runTest {
+        val photos = (1L..25L).map { samplePhoto(it) }
+        // 1..10: high-confidence already-verified photos (vibeScore = 0.92f)
+        for (id in 1L..10L) {
+            repository.saveAiClassification(
+                mediaStoreId = id,
+                aiTags = listOf("People", "Happy"),
+                vibeScore = 0.92f,
+                isVerifiedGoodVibe = true,
+                verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+            )
+        }
+        // 11..15: borderline-scored photos (0.55f)
+        for (id in 11L..15L) {
+            repository.saveAiClassification(
+                mediaStoreId = id,
+                aiTags = listOf("People"),
+                vibeScore = 0.55f,
+                isVerifiedGoodVibe = false,
+                verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+            )
+        }
+        // 16..20: unverified photos (VERIFICATION_UNVERIFIED)
+        for (id in 16L..20L) {
+            repository.addUserTag(id, "KeepTag")
+            repository.saveAiClassification(
+                mediaStoreId = id,
+                aiTags = listOf("Landscape"),
+                vibeScore = 0.70f,
+                isVerifiedGoodVibe = true,
+                verificationState = PhotoMetaEntity.VERIFICATION_UNVERIFIED,
+            )
+        }
+        // 21: suppressed -> must NEVER be selected
+        repository.setSuppressed(21L, suppressed = true)
+        // 22..25: unindexed (no meta in Room)
+
+        val metaById = repository.allPhotoMeta.first().associateBy { it.mediaStoreId }
+        val batch = KeepsakeRepository.selectRandomRefinementBatch(
+            photos = photos,
+            metaById = metaById,
+            batchSize = 14,
+            random = kotlin.random.Random(42),
+        )
+
+        assertEquals(14, batch.size)
+        val batchIds = batch.map { it.id }.toSet()
+        // Suppressed photo 21 is excluded
+        assertFalse(21L in batchIds)
+        // All 14 items come from the borderline/unverified/unindexed pool (11..20, 22..25)
+        assertTrue(batchIds.all { it in 11L..20L || it in 22L..25L })
+
+        // Verify refinement update preserves userTags and isFavorite
+        repository.toggleFavorite(16L)
+        repository.saveAiClassification(
+            mediaStoreId = 16L,
+            aiTags = listOf("Landscape", "Happy"),
+            vibeScore = 0.82f,
+            isVerifiedGoodVibe = true,
+            verificationState = PhotoMetaEntity.VERIFICATION_PASS,
+        )
+        val refined16 = photoMetaDao.getMeta(16L)!!
+        assertTrue(refined16.isFavorite)
+        assertEquals(listOf("KeepTag"), KeepsakeRepository.parseTags(refined16.userTags))
+        assertEquals(PhotoMetaEntity.VERIFICATION_PASS, refined16.verificationState)
+    }
+
     private fun samplePhoto(id: Long) = PhotoItem(
         id = id,
         uriString = "content://media/external/images/media/$id",

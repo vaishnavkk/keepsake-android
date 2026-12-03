@@ -6,6 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.keepsake.gallery.KeepsakeApplication
 import com.keepsake.gallery.ai.VibeIndexingWorker
 import com.keepsake.gallery.data.KeepsakeRepository
@@ -21,6 +26,7 @@ import com.keepsake.gallery.reminders.ReminderCadence
 import com.keepsake.gallery.reminders.ReminderPreferences
 import com.keepsake.gallery.reminders.ReminderScheduler
 import com.keepsake.gallery.reminders.ReminderSettings
+import com.keepsake.gallery.ui.components.buildThumbnailRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -191,9 +197,23 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPhotos = it.allPhotos.isEmpty()) }
+            var warmedUp = false
+            var firstInstallChecked = false
             repository.observeDevicePhotosChunked(initialChunkSize = 120).collect { chunk ->
                 devicePhotosFlow.value = chunk
                 _uiState.update { it.copy(isLoadingPhotos = false) }
+                if (!warmedUp && chunk.isNotEmpty()) {
+                    warmedUp = true
+                    warmUpInitialThumbnailsAndEcho(chunk)
+                }
+                if (!firstInstallChecked && chunk.isNotEmpty()) {
+                    firstInstallChecked = true
+                    launch(Dispatchers.IO) {
+                        if (repository.getIndexedMediaStoreIds().isEmpty()) {
+                            VibeIndexingWorker.enqueueImmediateScan(getApplication())
+                        }
+                    }
+                }
                 val deepLinkId = pendingDeepLinkMediaId
                 if (deepLinkId != null) {
                     val match = chunk.firstOrNull { it.id == deepLinkId }
@@ -204,6 +224,29 @@ class KeepsakeViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             pendingDeepLinkMediaId = null
+        }
+    }
+
+    private fun warmUpInitialThumbnailsAndEcho(photos: List<PhotoItem>) {
+        val app = getApplication<KeepsakeApplication>()
+        val cols = _uiState.value.gridColumns
+        val metaById = _uiState.value.photoMetaById
+        viewModelScope.launch(Dispatchers.IO) {
+            val loader = app.imageLoader
+            photos.take(30).forEach { photo ->
+                loader.enqueue(buildThumbnailRequest(app, photo, cols))
+            }
+            KeepsakeRepository.selectMemoryEchoPool(photos, metaById).take(5).forEach { echoPhoto ->
+                loader.enqueue(
+                    ImageRequest.Builder(app)
+                        .data(echoPhoto.uri)
+                        .size(Size(1080, 1080))
+                        .precision(Precision.INEXACT)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
         }
     }
 

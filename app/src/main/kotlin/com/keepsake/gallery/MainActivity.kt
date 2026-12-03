@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -251,6 +253,9 @@ private fun KeepsakeRoot(
         }
     }
 
+    val galleryGridState = rememberLazyGridState()
+    val albumsListState = rememberLazyListState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -272,6 +277,7 @@ private fun KeepsakeRoot(
                         onToggleMemoriesOnly = viewModel::toggleMemoriesOnly,
                         onSetGridColumns = viewModel::setGridColumns,
                         onPhotoClick = viewModel::openLightbox,
+                        gridState = galleryGridState,
                     )
                 }
 
@@ -287,6 +293,7 @@ private fun KeepsakeRoot(
                         onDeviceFolderClick = viewModel::openDeviceFolder,
                         onGrantPermission = { permissionLauncher.launch(requiredPermissions) },
                         onOpenAppSettings = openAppSettings,
+                        listState = albumsListState,
                     )
                 }
 

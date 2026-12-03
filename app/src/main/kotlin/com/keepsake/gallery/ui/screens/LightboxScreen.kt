@@ -217,6 +217,7 @@ fun LightboxScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 2,
                 userScrollEnabled = !isZoomed,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->

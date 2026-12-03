@@ -354,15 +354,50 @@ class KeepsakeRepository(
             // Gracefully show unindexed photos until their first AI scan completes
             if (meta == null || (meta.updatedAt == 0L && meta.aiTags.isEmpty())) return true
             if (meta.isSuppressed) return false
+            if (meta.verificationState == PhotoMetaEntity.VERIFICATION_REJECT) return false
             if (meta.isVerifiedGoodVibe) return true
             return effectiveTags(meta).any { it.lowercase() in MEMORY_FRONT_PAGE_TAGS }
+        }
+
+        fun selectRandomRefinementBatch(
+            photos: List<PhotoItem>,
+            metaById: Map<Long, PhotoMetaEntity>,
+            batchSize: Int = 20,
+            random: kotlin.random.Random = kotlin.random.Random.Default,
+        ): List<PhotoItem> {
+            if (photos.isEmpty() || batchSize <= 0) return emptyList()
+            val nonSuppressed = photos.filter { metaById[it.id]?.isSuppressed != true }
+            if (nonSuppressed.isEmpty()) return emptyList()
+
+            val borderlineOrUnverified = nonSuppressed.filter { photo ->
+                val meta = metaById[photo.id]
+                meta == null ||
+                    meta.verificationState == PhotoMetaEntity.VERIFICATION_UNVERIFIED ||
+                    meta.vibeScore in 0.40f..0.75f
+            }.shuffled(random)
+
+            if (borderlineOrUnverified.size >= batchSize) {
+                return borderlineOrUnverified.take(batchSize)
+            }
+
+            val selectedIds = borderlineOrUnverified.mapTo(HashSet()) { it.id }
+            val remaining = nonSuppressed
+                .filter { it.id !in selectedIds }
+                .shuffled(random)
+                .take(batchSize - borderlineOrUnverified.size)
+
+            return borderlineOrUnverified + remaining
         }
 
         fun selectMemoryEchoPool(
             photos: List<PhotoItem>,
             metaById: Map<Long, PhotoMetaEntity>,
         ): List<PhotoItem> {
-            val eligible = photos.filter { metaById[it.id]?.isSuppressed != true }
+            val eligible = photos.filter { photo ->
+                val meta = metaById[photo.id]
+                meta?.isSuppressed != true &&
+                    meta?.verificationState != PhotoMetaEntity.VERIFICATION_REJECT
+            }
             if (eligible.isEmpty()) return emptyList()
 
             val verified = eligible.filter { metaById[it.id]?.isVerifiedGoodVibe == true }

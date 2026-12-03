@@ -26,9 +26,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.snapshotFlow
+import coil.imageLoader
+import com.keepsake.gallery.ui.components.buildThumbnailRequest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,6 +93,7 @@ fun GalleryScreen(
     onToggleMemoriesOnly: () -> Unit,
     onSetGridColumns: (Int) -> Unit,
     onPhotoClick: (PhotoItem, List<PhotoItem>) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier,
 ) {
     val colors = KeepsakeThemeTokens.colors
@@ -120,6 +127,38 @@ fun GalleryScreen(
         { clicked: PhotoItem -> onPhotoClick(clicked, filteredPhotos) }
     }
 
+    val context = LocalContext.current
+    LaunchedEffect(gridState, filteredPhotos, gridColumns) {
+        if (filteredPhotos.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            val firstIdx = visible.firstOrNull()?.index ?: 0
+            val lastIdx = visible.lastOrNull()?.index ?: 0
+            firstIdx to lastIdx
+        }
+            .distinctUntilChanged()
+            .collect { (firstGridIdx, lastGridIdx) ->
+                // Offset non-photo header items (filter_bar / memory_echo / section_header) conservatively
+                val headerOffset = if (memoryPhoto != null) 2 else 1
+                val firstPhotoIdx = (firstGridIdx - headerOffset).coerceAtLeast(0)
+                val lastPhotoIdx = (lastGridIdx - headerOffset).coerceAtLeast(0)
+                val aheadStart = (lastPhotoIdx + 1).coerceAtMost(filteredPhotos.size)
+                val aheadEnd = (lastPhotoIdx + 24).coerceAtMost(filteredPhotos.lastIndex)
+                for (i in aheadStart..aheadEnd) {
+                    context.imageLoader.enqueue(
+                        buildThumbnailRequest(context, filteredPhotos[i], gridColumns)
+                    )
+                }
+                val aboveStart = (firstPhotoIdx - 6).coerceAtLeast(0)
+                val aboveEnd = (firstPhotoIdx - 1).coerceAtLeast(-1)
+                for (i in aboveStart..aboveEnd) {
+                    context.imageLoader.enqueue(
+                        buildThumbnailRequest(context, filteredPhotos[i], gridColumns)
+                    )
+                }
+            }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = uiState.quickDensityOpen,
@@ -140,6 +179,7 @@ fun GalleryScreen(
         }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(gridColumns),
             modifier = Modifier
                 .fillMaxWidth()

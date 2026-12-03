@@ -48,6 +48,7 @@ data class VibeSignals(
     val textAreaRatio: Float = 0f,
     val isPassportPhoto: Boolean = false,
     val hasCameraExif: Boolean = true,
+    val sharpnessVariance: Double = VibeClassifier.DEFAULT_SHARPNESS_VARIANCE,
 )
 
 data class VibeClassificationResult(
@@ -253,6 +254,63 @@ class VibeClassifier : AutoCloseable {
         }
     }
 
+    /**
+     * High-accuracy refinement evaluation (PERFORMANCE_MODE_ACCURATE at 640px + 768px OCR +
+     * sharpness/luminance check) used by VibeRefinementWorker.
+     */
+    suspend fun evaluateForRefinement(
+        context: Context,
+        uri: Uri,
+        relativePathOrBucket: String,
+        isSuppressed: Boolean,
+    ): VibeClassificationResult = withContext(Dispatchers.Default) {
+        if (isSuppressed) {
+            return@withContext VibeClassificationResult(
+                aiTags = emptyList(),
+                vibeScore = 0f,
+                isVerifiedGoodVibe = false,
+                disqualificationReason = "Suppressed by user",
+                isClutter = true,
+            )
+        }
+        val hasCameraExif = readHasCameraExif(context, uri)
+        val refineBitmap = loadDownsampledBitmap(context, uri, AUDIT_RESCUE_DIMENSION)
+            ?: return@withContext VibeClassificationResult(
+                aiTags = emptyList(),
+                vibeScore = 0f,
+                isVerifiedGoodVibe = false,
+                disqualificationReason = "Unable to decode bitmap",
+                isClutter = true,
+            )
+
+        try {
+            val stage1Signals = runStage1(
+                bitmap = refineBitmap,
+                relativePathOrBucket = relativePathOrBucket,
+                isSuppressed = false,
+                hasCameraExif = hasCameraExif,
+                detector = accurateFaceDetector,
+            )
+            if (hasStage1Disqualification(stage1Signals)) {
+                return@withContext evaluateSignals(stage1Signals)
+            }
+
+            val ocrBitmap = loadDownsampledBitmap(context, uri, AUDIT_OCR_DIMENSION)
+            val finalSignals = if (ocrBitmap != null) {
+                try {
+                    runOcrIntoSignals(ocrBitmap, stage1Signals)
+                } finally {
+                    if (!ocrBitmap.isRecycled) ocrBitmap.recycle()
+                }
+            } else {
+                runOcrIntoSignals(refineBitmap, stage1Signals)
+            }
+            evaluateSignals(finalSignals)
+        } finally {
+            if (!refineBitmap.isRecycled) refineBitmap.recycle()
+        }
+    }
+
     private suspend fun runStage1(
         bitmap: Bitmap,
         relativePathOrBucket: String,
@@ -273,6 +331,7 @@ class VibeClassifier : AutoCloseable {
 
         val detectedLabels = rawLabels.map { DetectedLabel(it.text, it.confidence) }
         val avgLuminance = computeAverageLuminance(bitmap)
+        val sharpness = computeSharpnessVariance(bitmap)
         val passportFlag = isLikelyPassportPhoto(bitmap, faces)
 
         VibeSignals(
@@ -284,6 +343,7 @@ class VibeClassifier : AutoCloseable {
             isSuppressed = isSuppressed,
             isPassportPhoto = passportFlag,
             hasCameraExif = hasCameraExif,
+            sharpnessVariance = sharpness,
         )
     }
 
@@ -331,6 +391,10 @@ class VibeClassifier : AutoCloseable {
         const val VERIFIED_VIBE_THRESHOLD = 0.65f
         const val MIN_LUMINANCE = 18.0
         const val MAX_LUMINANCE = 245.0
+        const val DEFAULT_SHARPNESS_VARIANCE = 150.0
+        const val BLURRY_SHARPNESS_THRESHOLD = 25.0
+        const val SEVERE_BLUR_THRESHOLD = 10.0
+        const val CRISP_SHARPNESS_THRESHOLD = 120.0
         const val MAX_TEXT_CHARS = 10
         const val MAX_TEXT_CHARS_NO_EXIF = 5
         const val MAX_TEXT_BLOCKS = 2
@@ -638,6 +702,18 @@ class VibeClassifier : AutoCloseable {
                 tags.remove("Friends")
                 tags.remove("Animals")
                 tags.remove("Landscape")
+            } else {
+                // Sharpness / Laplacian variance adjustment: penalize blurry pocket shots, boost crisp candids
+                if (signals.sharpnessVariance < SEVERE_BLUR_THRESHOLD) {
+                    vibeScore = (vibeScore * 0.65f).coerceAtMost(0.55f)
+                } else if (signals.sharpnessVariance < BLURRY_SHARPNESS_THRESHOLD) {
+                    vibeScore = (vibeScore * 0.78f).coerceAtMost(0.62f)
+                } else if (signals.sharpnessVariance >= CRISP_SHARPNESS_THRESHOLD &&
+                    (hasConfirmedFace || signals.maxSmilingProbability >= MIN_SMILE_PROBABILITY) &&
+                    signals.averageLuminance in 45.0..225.0
+                ) {
+                    vibeScore = (vibeScore + 0.04f).coerceAtMost(0.99f)
+                }
             }
 
             val verified = !isDisqualified && vibeScore >= VERIFIED_VIBE_THRESHOLD
@@ -817,6 +893,50 @@ class VibeClassifier : AutoCloseable {
                 y += stepY
             }
             return if (count > 0) sum / count else 128.0
+        }
+
+        /**
+         * Lightweight Laplacian second-difference variance over a 32x32 sample grid.
+         * Heavily blurred / out-of-focus pocket shots yield low values (< 25.0).
+         */
+        fun computeSharpnessVariance(bitmap: Bitmap): Double {
+            val width = bitmap.width
+            val height = bitmap.height
+            if (width < 4 || height < 4) return DEFAULT_SHARPNESS_VARIANCE
+
+            fun luma(px: Int): Double {
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                return 0.299 * r + 0.587 * g + 0.114 * b
+            }
+
+            val stepX = max(1, width / 32)
+            val stepY = max(1, height / 32)
+            var sum = 0.0
+            var sumSq = 0.0
+            var count = 0
+
+            var y = 1
+            while (y < height - 1) {
+                var x = 1
+                while (x < width - 1) {
+                    val c = luma(bitmap.getPixel(x, y))
+                    val lap = 4.0 * c -
+                        luma(bitmap.getPixel(x - 1, y)) -
+                        luma(bitmap.getPixel(x + 1, y)) -
+                        luma(bitmap.getPixel(x, y - 1)) -
+                        luma(bitmap.getPixel(x, y + 1))
+                    sum += lap
+                    sumSq += lap * lap
+                    count++
+                    x += stepX
+                }
+                y += stepY
+            }
+            if (count <= 1) return DEFAULT_SHARPNESS_VARIANCE
+            val mean = sum / count
+            return max(0.0, (sumSq / count) - (mean * mean))
         }
 
         fun loadDownsampledBitmap(

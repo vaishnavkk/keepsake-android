@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.keepsake.gallery.ai.VibeIndexingWorker
+import com.keepsake.gallery.ai.VibeRefinementWorker
 import com.keepsake.gallery.data.KeepsakeRepository
 import com.keepsake.gallery.data.MediaStoreRepository
 import com.keepsake.gallery.data.local.KeepsakeDatabase
@@ -39,6 +40,7 @@ class KeepsakeApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         MemoryReminderWorker.ensureNotificationChannel(this)
         ReminderScheduler.scheduleNext(this, replaceExisting = false)
+        VibeRefinementWorker.schedulePeriodic(this)
         appScope.launch {
             val prefs = getSharedPreferences("keepsake_prefs_m1", MODE_PRIVATE)
             val savedVersion = prefs.getInt(KEY_CLASSIFIER_VERSION, 1)

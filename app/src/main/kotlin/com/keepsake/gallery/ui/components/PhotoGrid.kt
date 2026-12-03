@@ -1,5 +1,6 @@
 package com.keepsake.gallery.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.foundation.background
@@ -33,6 +34,32 @@ fun thumbSizeForColumns(gridColumns: Int): Int = when {
 fun thumbnailCacheKey(mediaStoreId: Long, gridColumns: Int): String =
     "${mediaStoreId}_${thumbSizeForColumns(gridColumns)}"
 
+fun buildThumbnailRequest(
+    context: Context,
+    photo: PhotoItem,
+    gridColumns: Int,
+): ImageRequest {
+    val thumbSizePx = thumbSizeForColumns(gridColumns)
+    val cacheKey = "${photo.mediaStoreId}_$thumbSizePx"
+    val modelData: Any = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStoreThumbRequest(photo.uri, thumbSizePx.coerceAtMost(256))
+    } else {
+        photo.uri
+    }
+    return ImageRequest.Builder(context)
+        .data(modelData)
+        .size(Size(thumbSizePx, thumbSizePx))
+        .precision(Precision.INEXACT)
+        .bitmapConfig(Bitmap.Config.RGB_565)
+        .allowHardware(true)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .memoryCacheKey(cacheKey)
+        .diskCacheKey(cacheKey)
+        .crossfade(false)
+        .build()
+}
+
 /**
  * High-performance square 1:1 archival tile with zero rounded corners,
  * flat drawing surface, strictly downsampled RGB_565 hardware thumbnails,
@@ -48,33 +75,11 @@ fun PhotoThumbnailTile(
 ) {
     val colors = KeepsakeThemeTokens.colors
     val context = LocalContext.current
-    val thumbSizePx = remember(gridColumns) { thumbSizeForColumns(gridColumns) }
-    val cacheKey = remember(photo.mediaStoreId, thumbSizePx) {
-        "${photo.mediaStoreId}_$thumbSizePx"
+    val request = remember(photo.mediaStoreId, gridColumns) {
+        buildThumbnailRequest(context, photo, gridColumns)
     }
-
     val colorFilter = remember(appliedPreset) {
         appliedPreset.toColorMatrix()?.let { ColorFilter.colorMatrix(it) }
-    }
-
-    val request = remember(photo.mediaStoreId, thumbSizePx) {
-        val modelData: Any = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStoreThumbRequest(photo.uri, thumbSizePx.coerceAtMost(256))
-        } else {
-            photo.uri
-        }
-        ImageRequest.Builder(context)
-            .data(modelData)
-            .size(Size(thumbSizePx, thumbSizePx))
-            .precision(Precision.INEXACT)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .allowHardware(true)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCacheKey(cacheKey)
-            .diskCacheKey(cacheKey)
-            .crossfade(false)
-            .build()
     }
 
     val clickHandler = remember(photo.id, onPhotoClick) {
